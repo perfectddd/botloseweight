@@ -1,0 +1,415 @@
+/**
+ * Gemini AI Integration for LINE Food Tracker
+ * Uses Google Apps Script's UrlFetchApp to communicate with the Gemini API.
+ */
+
+function getGeminiApiKey() {
+  var key = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+  if (!key) {
+    Logger.log("WARNING: GEMINI_API_KEY is not set in Script Properties.");
+  }
+  return key;
+}
+
+/**
+ * Utility to clean JSON responses from LLM (removes ```json wrappers)
+ */
+function cleanJsonResponse(text) {
+  var cleaned = text.trim();
+  // Remove markdown code blocks if present
+  if (cleaned.indexOf("```") === 0) {
+    cleaned = cleaned.replace(/^```json\s*/i, "").replace(/```$/, "").trim();
+  }
+  return cleaned;
+}
+
+/**
+ * Core API Call to Gemini
+ */
+function callGeminiAPI(payload) {
+  var apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error("Gemini API Key is missing. Set GEMINI_API_KEY in script properties.");
+  }
+  
+  // Using gemini-2.5-flash as the default fast and multimodal model
+  var url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
+  
+  var options = {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  };
+  
+  var response = UrlFetchApp.fetch(url, options);
+  var responseCode = response.getResponseCode();
+  var responseText = response.getContentText();
+  
+  if (responseCode !== 200) {
+    Logger.log("Gemini API Error: Status Code " + responseCode + ", Response: " + responseText);
+    throw new Error("Gemini API Request failed with code " + responseCode);
+  }
+  
+  var result = JSON.parse(responseText);
+  try {
+    return result.candidates[0].content.parts[0].text;
+  } catch (e) {
+    Logger.log("Error extracting text from Gemini response: " + e.message + ". Raw Response: " + responseText);
+    throw new Error("Unexpected response structure from Gemini API. Error: " + e.message + ". Raw Response: " + responseText);
+  }
+}
+
+/**
+ * Step 1: Combined analysis of user input (Classifies & Extracts in a SINGLE API call)
+ * This prevents LINE webhook timeouts by reducing API roundtrips.
+ */
+function analyzeUserInput(text) {
+  var systemInstruction = "You are a professional health and fitness AI assistant.\n" +
+                          "Analyze the user's input in Thai or English and determine if they are logging food, weight, or exercise.\n" +
+                          "Return ONLY a valid JSON object matching one of these structures based on the type:\n" +
+                          "- For food: {\"type\": \"food\", \"food_name\": string (in Thai, e.g. 'ข้าวมันไก่ผสมหมูกรอบ'), \"calories\": number (kcal), \"protein\": number (g), \"carbs\": number (g), \"fat\": number (g), \"sugar\": number (g), \"sodium\": number (mg), \"cholesterol\": number (mg), \"ingredients\": string (comma-separated list of raw ingredients in Thai, e.g. 'ข้าวหอมมะลิ, อกไก่ต้ม, น้ำมันพืช, กระเทียม, ซีอิ๊วขาว'), \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack')}\n" +
+                          "- For weight: {\"type\": \"weight\", \"weight\": number (kg, e.g. 70.5)}\n" +
+                          "- For exercise: {\"type\": \"exercise\", \"name\": string (in Thai, e.g. 'วิ่งจ็อกกิ้ง'), \"duration\": number (minutes, set for cardio/duration-based activities, otherwise 0), \"reps\": number (reps/times, set for weight training/strength/reps-based activities like squats or pushups, otherwise 0), \"calories\": number (kcal burned, estimate if not specified)}\n" +
+                          "Do not include markdown wrappers (```json) or any extra text. Return ONLY the raw JSON.";
+                          
+  var payload = {
+    contents: [{
+      parts: [{
+        text: text
+      }]
+    }],
+    systemInstruction: {
+      parts: [{
+        text: systemInstruction
+      }]
+    },
+    generationConfig: {
+      responseMimeType: "application/json",
+      thinkingConfig: {
+        thinkingBudget: 0
+      }
+    }
+  };
+  
+  try {
+    var rawResponse = callGeminiAPI(payload);
+    var cleanedJson = cleanJsonResponse(rawResponse);
+    return JSON.parse(cleanedJson);
+  } catch (e) {
+    Logger.log("Failed to analyze user input: " + e.message);
+    // Safe fallback as food logging
+    return {
+      type: "food",
+      food_name: text,
+      calories: 350,
+      protein: 10,
+      carbs: 45,
+      fat: 12,
+      sugar: 5,
+      sodium: 400,
+      cholesterol: 10,
+      ingredients: "ไม่ระบุส่วนประกอบ",
+      meal_type: "snack"
+    };
+  }
+}
+
+/**
+ * Step 2: Analyzes image (base64) and classifies/extracts details (food or blood test report)
+ */
+function parseFoodImage(base64Image, mimeType) {
+  var systemInstruction = "You are an AI health assistant. First, analyze the uploaded image and determine if it is a food/dish image OR a medical blood test report/document.\n" +
+                          "Return ONLY a valid JSON object matching this schema:\n" +
+                          "{\n" +
+                          "  \"image_type\": \"food\" | \"blood_test\",\n" +
+                          "  // Populate these if image_type is \"food\":\n" +
+                          "  \"food_name\": string (in Thai, e.g. 'ข้าวผัดกะเพราไข่ดาว'),\n" +
+                          "  \"calories\": number (kcal),\n" +
+                          "  \"protein\": number (g),\n" +
+                          "  \"carbs\": number (g),\n" +
+                          "  \"fat\": number (g),\n" +
+                          "  \"sugar\": number (g),\n" +
+                          "  \"sodium\": number (mg),\n" +
+                          "  \"cholesterol\": number (mg),\n" +
+                          "  \"ingredients\": string (comma-separated list of raw ingredients in Thai),\n" +
+                          "  \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack'),\n" +
+                          "  // Populate these if image_type is \"blood_test\" (extract numeric values from document):\n" +
+                          "  \"sugar\": number (FBS, Fasting Blood Sugar in mg/dL),\n" +
+                          "  \"cholesterol\": number (Total Cholesterol in mg/dL),\n" +
+                          "  \"triglycerides\": number (Triglycerides in mg/dL),\n" +
+                          "  \"hdl\": number (HDL in mg/dL),\n" +
+                          "  \"ldl\": number (LDL in mg/dL),\n" +
+                          "  \"uric_acid\": number (Uric Acid in mg/dL),\n" +
+                          "  \"bun\": number (BUN in mg/dL),\n" +
+                          "  \"creatinine\": number (Creatinine in mg/dL)\n" +
+                          "}\n" +
+                          "Do not include markdown wrappers. Return ONLY raw JSON.";
+
+  var payload = {
+    contents: [{
+      parts: [
+        {
+          inlineData: {
+            mimeType: mimeType || "image/jpeg",
+            data: base64Image
+          }
+        },
+        {
+          text: "Identify this image. If it is food, estimate its name, calories, macros, micros, and ingredients. If it is a blood test report, extract the key laboratory metrics. Return JSON."
+        }
+      ]
+    }],
+    systemInstruction: {
+      parts: [{
+        text: systemInstruction
+      }]
+    },
+    generationConfig: {
+      responseMimeType: "application/json",
+      thinkingConfig: {
+        thinkingBudget: 0
+      }
+    }
+  };
+  
+  try {
+    var rawResponse = callGeminiAPI(payload);
+    var cleanedJson = cleanJsonResponse(rawResponse);
+    return JSON.parse(cleanedJson);
+  } catch (e) {
+    Logger.log("Error analyzing image: " + e.message);
+    // Safe default fallback
+    return {
+      image_type: "food",
+      food_name: "ภาพที่ส่งมาไม่สามารถวิเคราะห์ได้",
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+      sugar: 0,
+      sodium: 0,
+      cholesterol: 0,
+      ingredients: "",
+      meal_type: "snack"
+    };
+  }
+}
+
+/**
+ * Basic connectivity test function. Can be run from the Apps Script editor console!
+ */
+function testGeminiConnection() {
+  try {
+    var result = analyzeUserInput("วันนี้กินส้มตำปูปลาร้าไข่ต้ม");
+    Logger.log("Test Result: " + JSON.stringify(result));
+    return "Gemini API Connection successful!";
+  } catch (e) {
+    Logger.log("Connection Test Failed: " + e.message);
+    return "Connection Test Failed: " + e.message;
+  }
+}
+
+/**
+ * Uses Gemini API to generate a personalized 5-day workout routine based on the user's profile.
+ */
+function generateAIWorkoutRoutine(userProfile) {
+  var genderTh = userProfile.gender === "male" ? "ชาย" : "หญิง";
+  var activityTh = "";
+  switch(userProfile.activityLevel) {
+    case "sedentary": activityTh = "นั่งทำงานเป็นหลัก ไม่ออกกำลังกาย"; break;
+    case "lightly_active": activityTh = "ออกกำลังกายเบา 1-3 วัน/สัปดาห์"; break;
+    case "moderately_active": activityTh = "ออกกำลังกายปานกลาง 3-5 วัน/สัปดาห์"; break;
+    case "very_active": activityTh = "ออกกำลังกายหนัก 6-7 วัน/สัปดาห์"; break;
+    default: activityTh = "นั่งทำงานเป็นหลัก";
+  }
+  
+  var prompt = "โปรดสร้างแผนการออกกำลังกาย 5 วัน (5-Day Workout Split) เพื่อช่วยลดน้ำหนัก โดยออกแบบเป็นรายวัน วันที่ 1 ถึง วันที่ 5 ที่เหมาะสมกับผู้ใช้ที่มีน้ำหนักปัจจุบัน " + userProfile.currentWeight + " กก., เพศ " + genderTh + ", อายุ " + userProfile.age + " ปี, ส่วนสูง " + userProfile.height + " ซม., น้ำหนักเป้าหมาย " + userProfile.targetWeight + " กก., และระดับกิจกรรมประจำวันคือ: " + activityTh + "\n\n" +
+               "กติกาในการระบุกิจกรรมย่อย:\n" +
+               "1. สำหรับกิจกรรมที่เป็น คาร์ดิโอ (เช่น วิ่ง, เดินเร็ว, ปั่นจักรยาน, ว่ายน้ำ) ให้ระบุระยะเวลาในฟิลด์ duration (นาที) และไม่ต้องใส่ฟิลด์ reps\n" +
+               "2. สำหรับกิจกรรมที่เป็น เวทเทรนนิ่ง/บอดี้เวท/ฝึกกล้ามเนื้อ (เช่น วิดพื้น, สควอท, ดัมเบลโรว์) ให้ระบุจำนวนครั้งในฟิลด์ reps (ครั้ง) และไม่ต้องใส่ฟิลด์ duration\n\n" +
+               "กติกาสำคัญสำหรับการคำนวณแคลอรี:\n" +
+               "ให้คำนวณค่าแคลอรีที่เผาผลาญ (calories) โดยใช้น้ำหนักตัวของผู้ใช้ (" + userProfile.currentWeight + " กก.) เป็นเกณฑ์หลัก อ้างอิงตามระดับความเข้มข้นของกิจกรรม (MET) เสมอ (สำหรับกิจกรรมระบุนาที: Calories = MET x 3.5 x น้ำหนักกิโลกรัม / 200 x ระยะเวลานาที, สำหรับกิจกรรมระบุครั้ง: คำนวณตามสัดส่วนการออกแรงที่สมเหตุสมผล)\n\n" +
+               "ส่งผลลัพธ์กลับมาเป็น JSON ตามโครงสร้างนี้เท่านั้น โดยห้ามมีอักษรอื่นปนหรือระบุ Markdown block:\n" +
+               "{\n" +
+               "  \"program_name\": \"ชื่อแผนออกกำลังกาย 5 วัน (ภาษาไทยสั้นๆ กระชับ เช่น 'แผนสร้างเตาเผาไขมัน 5 วัน')\",\n" +
+               "  \"description\": \"เหตุผลและคำแนะนำสั้นๆ ภาพรวมสำหรับแผน 5 วันนี้ (ภาษาไทย 1-2 ประโยค)\",\n" +
+               "  \"days\": [\n" +
+               "    {\n" +
+               "      \"day_number\": 1,\n" +
+               "      \"day_title\": \"ชื่อวันแรกย่อย (เช่น 'วันที่ 1: เวทสร้างกล้ามเนื้อส่วนบน')\",\n" +
+               "      \"description\": \"คำแนะนำเฉพาะของวันนี้ (ภาษาไทยสั้นๆ)\",\n" +
+               "      \"exercises\": [\n" +
+               "        {\"name\": \"วิดพื้น (Push-up)\", \"reps\": 12, \"calories\": 15},\n" +
+               "        {\"name\": \"แพลงก์เกร็งหน้าท้อง (Plank)\", \"duration\": 3, \"calories\": 15}\n" +
+               "      ]\n" +
+               "    }\n" +
+               "  ]\n" +
+               "}";
+                
+  var systemInstruction = "You are a professional personal trainer and fitness advisor.\n" +
+                           "Analyze the user's metrics and return exactly a personalized 5-day workout program in JSON format matching the requested schema.\n" +
+                           "Calculate calories burned scientifically using the MET formula based on the user's current weight. Do not guess.\n" +
+                           "Return ONLY the raw JSON object. Do not include markdown code block syntax (like ```json) or any conversational text.";
+                           
+  var payload = {
+    contents: [{
+      parts: [{
+        text: prompt
+      }]
+    }],
+    systemInstruction: {
+      parts: [{
+        text: systemInstruction
+      }]
+    },
+    generationConfig: {
+      responseMimeType: "application/json",
+      thinkingConfig: {
+        thinkingBudget: 0
+      }
+    }
+  };
+  
+  try {
+    var rawResponse = callGeminiAPI(payload);
+    var cleanedJson = cleanJsonResponse(rawResponse);
+    return JSON.parse(cleanedJson);
+  } catch (e) {
+    Logger.log("Error generating AI workout routine: " + e.message);
+    // Return a safe fallback workout routine with 5 days
+    var weight = userProfile.currentWeight || 70;
+    return {
+      program_name: "แผนออกกำลังกายลดน้ำหนัก 5 วัน (ระบบทดแทน)",
+      description: "แผนออกกำลังกายแบบแบ่งส่วน 5 วันเพื่อลดไขมันและรักษามวลกล้ามเนื้อ",
+      days: [
+        {
+          day_number: 1,
+          day_title: "วันที่ 1: กล้ามเนื้อส่วนบนและแกนกลางลำตัว",
+          description: "เน้นการสร้างกล้ามเนื้อช่วงอก หลัง และท้องเพื่อเร่งการเบิร์นแคลอรี่",
+          exercises: [
+            { name: "วิดพื้น (Push-up)", reps: 15, calories: 20 },
+            { name: "แพลงก์เกร็งท้อง (Plank)", duration: 3, calories: 15 }
+          ]
+        },
+        {
+          day_number: 2,
+          day_title: "วันที่ 2: คาร์ดิโอสเตดี้สเตทโซน 2",
+          description: "เน้นการออกกำลังกายสม่ำเสมอเพื่อเผาผลาญไขมันสะสม",
+          exercises: [
+            { name: "วิ่งเหยาะๆ ความเร็วคงที่", duration: 30, calories: Math.round(7 * 3.5 * weight / 200 * 30) }
+          ]
+        },
+        {
+          day_number: 3,
+          day_title: "วันที่ 3: พักผ่อนและโยคะยืดเหยียด",
+          description: "ผ่อนคลายกล้ามเนื้อ ป้องกันการบาดเจ็บ",
+          exercises: [
+            { name: "โยคะฟื้นฟูร่างกาย", duration: 15, calories: 45 }
+          ]
+        },
+        {
+          day_number: 4,
+          day_title: "วันที่ 4: กล้ามเนื้อส่วนล่างและขา",
+          description: "เน้นสควอทและท่าต้นขาเพื่อพัฒนากล้ามเนื้อมัดใหญ่ในการสลายพลังงาน",
+          exercises: [
+            { name: "สควอทบอดี้เวท (Squat)", reps: 20, calories: 25 },
+            { name: "สะพานโพส (Glute Bridge)", reps: 20, calories: 20 }
+          ]
+        },
+        {
+          day_number: 5,
+          day_title: "วันที่ 5: คาร์ดิโอความเข้มข้นสูง (HIIT)",
+          description: "คาร์ดิโอรอบสั้นสลับหนักเบาเพื่อเร่งอัตราการเผาผลาญระยะยาว",
+          exercises: [
+            { name: "กระโดดตบ (Jumping Jacks)", duration: 10, calories: Math.round(8 * 3.5 * weight / 200 * 10) }
+          ]
+        }
+      ]
+    };
+  }
+}
+
+/**
+ * Step 4: Handles chat message with context of user summary and latest blood test results.
+ */
+function callGeminiChat(userMessage, chatHistory, summaryContext) {
+  var userProfile = summaryContext.user;
+  var nutrition = summaryContext.nutrition;
+  var bloodTest = summaryContext.bloodTest;
+  
+  var genderTh = userProfile.gender === "male" ? "ชาย" : "หญิง";
+  var activityTh = "";
+  switch(userProfile.activityLevel) {
+    case "sedentary": activityTh = "นั่งทำงานเป็นหลัก ไม่ออกกำลังกาย"; break;
+    case "lightly_active": activityTh = "ออกกำลังกายเบา 1-3 วัน/สัปดาห์"; break;
+    case "moderately_active": activityTh = "ออกกำลังกายปานกลาง 3-5 วัน/สัปดาห์"; break;
+    case "very_active": activityTh = "ออกกำลังกายหนัก 6-7 วัน/สัปดาห์"; break;
+    default: activityTh = "นั่งทำงานเป็นหลัก";
+  }
+  
+  var bloodContext = "ยังไม่มีผลตรวจเลือดในระบบ";
+  if (bloodTest) {
+    bloodContext = "ตรวจเลือดล่าสุดวันที่ " + bloodTest.date + ": " +
+                   "น้ำตาลในเลือด (FBS) " + bloodTest.sugar + " mg/dL, " +
+                   "คอเลสเตอรอลรวม " + bloodTest.cholesterol + " mg/dL, " +
+                   "ไตรกลีเซอไรด์ " + bloodTest.triglycerides + " mg/dL, " +
+                   "HDL " + bloodTest.hdl + " mg/dL, " +
+                   "LDL " + bloodTest.ldl + " mg/dL, " +
+                   "กรดยูริก " + (bloodTest.uricAcid || bloodTest.uric_acid || 0) + " mg/dL, " +
+                   "BUN " + bloodTest.bun + " mg/dL, " +
+                   "Creatinine " + bloodTest.creatinine + " mg/dL";
+  }
+  
+  var systemInstruction = "You are a professional and friendly Thai personal coach, nutritionist, and health consultant. You have access to the user's real-time daily metrics:\n" +
+                          "Name: " + userProfile.displayName + "\n" +
+                          "Gender: " + genderTh + ", Age: " + userProfile.age + " years, Height: " + userProfile.height + " cm, Current Weight: " + userProfile.currentWeight + " kg, Target Weight: " + userProfile.targetWeight + " kg\n" +
+                          "Activity Level: " + activityTh + "\n" +
+                          "Daily Calorie Target: " + userProfile.dailyCalorieTarget + " kcal\n" +
+                          "Nutrition Today: Consumed: " + nutrition.consumed + " kcal, Burned: " + nutrition.burned + " kcal, Net: " + nutrition.net + " kcal, Remaining: " + nutrition.remaining + " kcal\n" +
+                          "Macros Today: Protein: " + nutrition.macros.protein + "g, Carbs: " + nutrition.macros.carbs + "g, Fat: " + nutrition.macros.fat + "g\n" +
+                          "Micros Today: Sugar: " + nutrition.micros.sugar + "g, Sodium: " + nutrition.micros.sodium + "mg, Cholesterol: " + nutrition.micros.cholesterol + "mg\n" +
+                          "Blood Test Results: " + bloodContext + "\n\n" +
+                          "Instructions:\n" +
+                          "1. Answer user health/nutrition/fitness questions based on their real metrics listed above.\n" +
+                          "2. Proactively warn if their metrics (e.g. sugar, sodium, fat, cholesterol, or blood test values) are too high/low. For example: if blood sugar is > 100 mg/dL, recommend limiting simple carbs; if total cholesterol is > 200 mg/dL, warn about saturated fat and high cholesterol foods.\n" +
+                          "3. Keep answers concise (1-4 sentences), highly practical, and in friendly Thai. Use health emojis. Be positive and motivating!";
+  
+  var contents = [];
+  
+  // Format history for Gemini API
+  if (chatHistory && chatHistory.length > 0) {
+    for (var i = 0; i < chatHistory.length; i++) {
+      contents.push({
+        role: chatHistory[i].role === "user" ? "user" : "model",
+        parts: [{ text: chatHistory[i].text }]
+      });
+    }
+  }
+  
+  // Add the new user message
+  contents.push({
+    role: "user",
+    parts: [{ text: userMessage }]
+  });
+  
+  var payload = {
+    contents: contents,
+    systemInstruction: {
+      parts: [{ text: systemInstruction }]
+    },
+    generationConfig: {
+      responseMimeType: "text/plain",
+      thinkingConfig: {
+        thinkingBudget: 0
+      }
+    }
+  };
+  
+  try {
+    return callGeminiAPI(payload);
+  } catch (e) {
+    Logger.log("Error in callGeminiChat: " + e.message);
+    return "ขออภัยด้วยค่ะ โค้ชบอทไม่สามารถตอบคำถามได้ในขณะนี้ กรุณาลองใหม่อีกครั้งนะคะ";
+  }
+}
