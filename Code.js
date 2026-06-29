@@ -71,6 +71,13 @@ function doGet(e) {
     }
   }
   
+  if (userId) {
+    userId = userId.replace(/^["']|["']$/g, "").trim();
+  }
+  if (displayName) {
+    displayName = displayName.replace(/^["']|["']$/g, "").trim();
+  }
+
   // Pass query parameters to the HTML template (avoids LIFF init hanging inside sandboxed iframe on mobile)
   template.urlUserId = userId;
   template.urlDisplayName = displayName;

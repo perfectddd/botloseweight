@@ -22,6 +22,11 @@ function getSpreadsheet() {
   }
 }
 
+function sanitizeUserId(userId) {
+  if (!userId) return "";
+  return String(userId).replace(/^["']|["']$/g, "").trim();
+}
+
 /**
  * Initializes the required sheets and headers if they do not exist.
  * Run this function once manually in the Apps Script editor to set up your sheet!
@@ -196,6 +201,9 @@ function getSheetDataAsJson(sheetName) {
  * Gets a user profile by LINE User ID (with CacheService optimization)
  */
 function getUser(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  if (!lineUserId) return null;
+  
   var cache = CacheService.getScriptCache();
   try {
     var cached = cache.get("user_" + lineUserId);
@@ -209,7 +217,7 @@ function getUser(lineUserId) {
   // Cache miss - read spreadsheet
   var users = getSheetDataAsJson("Users");
   for (var i = 0; i < users.length; i++) {
-    if (users[i].line_user_id === lineUserId) {
+    if (sanitizeUserId(users[i].line_user_id) === lineUserId) {
       try {
         cache.put("user_" + lineUserId, JSON.stringify(users[i]), 600); // Cache for 10 mins
       } catch (e) {
@@ -225,6 +233,10 @@ function getUser(lineUserId) {
  * Saves or updates a user profile (clears/updates cache)
  */
 function saveUser(userObj) {
+  if (!userObj) return null;
+  userObj.line_user_id = sanitizeUserId(userObj.line_user_id);
+  if (!userObj.line_user_id) return null;
+
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -321,6 +333,7 @@ function calculateRecommendedCalories(user) {
  * Logs a food item
  */
 function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, photoUrl, sugar, sodium, cholesterol, ingredients) {
+  lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -370,6 +383,7 @@ function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, 
  * Logs a weight reading
  */
 function logWeight(lineUserId, weight) {
+  lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -408,6 +422,7 @@ function logWeight(lineUserId, weight) {
  * Logs an exercise activity
  */
 function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
+  lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -548,6 +563,7 @@ function isWithinPast7Days(date) {
 }
 
 function deleteLogEntry(sheetName, rowIndex, lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -559,7 +575,7 @@ function deleteLogEntry(sheetName, rowIndex, lineUserId) {
     if (rowIndex <= 1 || rowIndex > sheet.getLastRow()) return false;
     
     // Validate ownership (line_user_id is always in Column 2 for logs and routines)
-    var rowOwner = sheet.getRange(rowIndex, 2).getValue();
+    var rowOwner = sanitizeUserId(sheet.getRange(rowIndex, 2).getValue());
     if (rowOwner !== lineUserId) {
       throw new Error("Unauthorized deletion request: row does not belong to the user.");
     }
@@ -576,6 +592,7 @@ function deleteLogEntry(sheetName, rowIndex, lineUserId) {
  * Compiles a full daily summary of logs for today
  */
 function getDailySummary(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
   var user = getUser(lineUserId) || saveUser({ line_user_id: lineUserId });
   
   var foodLogs = getSheetDataAsJson("FoodLogs");
@@ -594,7 +611,7 @@ function getDailySummary(lineUserId) {
   // Aggregate Food
   for (var i = 0; i < foodLogs.length; i++) {
     var log = foodLogs[i];
-    if (log.line_user_id === lineUserId && isToday(log.timestamp)) {
+    if (sanitizeUserId(log.line_user_id) === lineUserId && isToday(log.timestamp)) {
       consumed += parseFloat(log.calories || 0);
       protein += parseFloat(log.protein || 0);
       carbs += parseFloat(log.carbs || 0);
@@ -627,7 +644,7 @@ function getDailySummary(lineUserId) {
   var todayExerciseList = [];
   for (var j = 0; j < exerciseLogs.length; j++) {
     var exLog = exerciseLogs[j];
-    if (exLog.line_user_id === lineUserId) {
+    if (sanitizeUserId(exLog.line_user_id) === lineUserId) {
       if (isToday(exLog.timestamp)) {
         burned += parseFloat(exLog.calories_burned || 0);
       }
@@ -664,7 +681,7 @@ function getDailySummary(lineUserId) {
   var userWeightLogs = [];
   for (var k = 0; k < weightLogs.length; k++) {
     var wLog = weightLogs[k];
-    if (wLog.line_user_id === lineUserId) {
+    if (sanitizeUserId(wLog.line_user_id) === lineUserId) {
       var wDate = parseSafeDate(wLog.timestamp) || new Date();
       userWeightLogs.push({
         weight: parseFloat(wLog.weight),
@@ -749,10 +766,11 @@ function logErrorToSheet(eventType, lineUserId, error, details) {
  * Gets all custom workout routines for a user
  */
 function getRoutines(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
   var logs = getSheetDataAsJson("WorkoutRoutines");
   var userRoutines = [];
   for (var i = 0; i < logs.length; i++) {
-    if (logs[i].line_user_id === lineUserId) {
+    if (sanitizeUserId(logs[i].line_user_id) === lineUserId) {
       try {
         userRoutines.push({
           id: logs[i]._rowIndex,
@@ -771,6 +789,7 @@ function getRoutines(lineUserId) {
  * Saves a new custom routine or updates an existing one
  */
 function saveRoutine(lineUserId, name, exercises) {
+  lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -810,6 +829,7 @@ function saveRoutine(lineUserId, name, exercises) {
  * Deletes a routine by its row index
  */
 function deleteRoutine(lineUserId, rowIndex) {
+  lineUserId = sanitizeUserId(lineUserId);
   return deleteLogEntry("WorkoutRoutines", rowIndex, lineUserId);
 }
 
