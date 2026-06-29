@@ -642,6 +642,15 @@ function logUserWeight(lineUserId, weight) {
 }
 
 /**
+ * Client API: Logs manual exercise and returns updated daily summary
+ */
+function logUserExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
+  ensureUserRegistered(lineUserId);
+  logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source);
+  return getDailySummary(lineUserId);
+}
+
+/**
  * Client API: Chat with Gemini using daily summary and chat history context
  */
 function chatWithGemini(userMessage, chatHistory, summaryContext) {
