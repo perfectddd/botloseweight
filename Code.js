@@ -1,0 +1,638 @@
+/**
+ * LINE Food Tracker (GAS + Google Sheets)
+ * Main Controller (Code.js)
+ * Implements doPost (LINE Webhook), doGet (Dashboard Renderer), and server-side RPC functions.
+ */
+
+/**
+ * Renders the LIFF Dashboard Web App
+ */
+function doGet(e) {
+  var template = HtmlService.createTemplateFromFile("Dashboard");
+  
+  var userId = "";
+  var displayName = "";
+  
+  // Parse parameters from query string
+  if (e && e.parameter) {
+    if (e.parameter.userId) {
+      userId = e.parameter.userId;
+    }
+    if (e.parameter.displayName) {
+      displayName = e.parameter.displayName;
+    }
+    
+    // LINE LIFF encodes query parameters inside the "liff.state" parameter during redirects.
+    // e.g., ?liff.state=%3FuserId%3DU12345%26displayName%3DName
+    var liffState = e.parameter["liff.state"];
+    if (!userId && liffState) {
+      try {
+        if (liffState.indexOf("?") === 0) {
+          liffState = liffState.substring(1);
+        }
+        var parts = liffState.split("&");
+        for (var i = 0; i < parts.length; i++) {
+          var pair = parts[i].split("=");
+          if (pair.length === 2) {
+            var key = decodeURIComponent(pair[0]);
+            var val = decodeURIComponent(pair[1]);
+            if (key === "userId") {
+              userId = val;
+            } else if (key === "displayName") {
+              displayName = val;
+            }
+          }
+        }
+      } catch (parseErr) {
+        Logger.log("Failed to parse liff.state parameter: " + parseErr.message);
+      }
+    }
+  }
+  
+  // Pass query parameters to the HTML template (avoids LIFF init hanging inside sandboxed iframe on mobile)
+  template.urlUserId = userId;
+  template.urlDisplayName = displayName;
+  
+  return template.evaluate()
+    .setTitle("LINE Food Tracker Dashboard")
+    .addMetaTag("viewport", "width=device-width, initial-scale=1.0")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * Handles incoming LINE Messaging API webhook events
+ */
+function doPost(e) {
+  var postDataString = "";
+  var lineUserId = "unknown";
+  try {
+    postDataString = e.postData.contents;
+    var postData = JSON.parse(postDataString);
+    var events = postData.events;
+    
+    if (!events || events.length === 0) {
+      return ContentService.createTextOutput("OK");
+    }
+    
+    for (var i = 0; i < events.length; i++) {
+      var event = events[i];
+      lineUserId = (event.source && event.source.userId) ? event.source.userId : "unknown";
+      
+      // Handle only message events
+      if (event.type === "message") {
+        // Ensure user exists/is registered
+        ensureUserRegistered(lineUserId);
+        
+        var message = event.message;
+        
+        if (message.type === "text") {
+          handleTextMessage(lineUserId, message.text);
+        } else if (message.type === "image") {
+          handleImageMessage(lineUserId, message.id);
+        } else {
+          // Unsupported message type reply
+          pushMessage(lineUserId, {
+            type: "text",
+            text: "สวัสดีครับ! บอทรับเฉพาะข้อความตัวอักษรเพื่อบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย หรือส่งภาพถ่ายอาหารมาให้วิเคราะห์ได้เลยครับ 🍽️"
+          });
+        }
+      }
+    }
+  } catch (err) {
+    Logger.log("doPost Error: " + err.message);
+    logErrorToSheet("webhook_doPost", lineUserId, err, postDataString);
+    
+    // Attempt to notify user via Push API
+    if (lineUserId && lineUserId !== "unknown") {
+      try {
+        pushMessage(lineUserId, {
+          type: "text",
+          text: "❌ เกิดข้อผิดพลาดของระบบ: " + err.message + "\n\nระบบได้บันทึกปัญหานี้แล้ว ทีมผู้ดูแลจะรีบดำเนินการแก้ไขให้โดยเร็วที่สุดครับ"
+        });
+      } catch (pushErr) {
+        Logger.log("Failed to push error notification: " + pushErr.message);
+      }
+    }
+  }
+  
+  return ContentService.createTextOutput("OK");
+}
+
+/**
+ * Ensures a user is registered in the database with their LINE details
+ */
+function ensureUserRegistered(lineUserId, defaultDisplayName) {
+  var user = getUser(lineUserId);
+  if (!user) {
+    var displayName = defaultDisplayName || "ผู้ใช้ใหม่";
+    if (!defaultDisplayName) {
+      var profile = getLineUserProfile(lineUserId);
+      if (profile && profile.displayName) {
+        displayName = profile.displayName;
+      }
+    }
+    saveUser({
+      line_user_id: lineUserId,
+      display_name: displayName,
+      created_at: new Date()
+    });
+  } else if (defaultDisplayName && (user.display_name === "ผู้ใช้ใหม่" || user.display_name === "ผู้เล่นใหม่" || user.display_name === "User" || !user.display_name)) {
+    user.display_name = defaultDisplayName;
+    saveUser(user);
+  }
+}
+
+/**
+ * Fetches user profile from LINE API
+ */
+function getLineUserProfile(lineUserId) {
+  var token = getLineAccessToken();
+  if (!token) return null;
+  
+  var url = "https://api.line.me/v2/bot/profile/" + lineUserId;
+  var options = {
+    method: "get",
+    headers: {
+      Authorization: "Bearer " + token
+    },
+    muteHttpExceptions: true
+  };
+  
+  try {
+    var response = UrlFetchApp.fetch(url, options);
+    if (response.getResponseCode() === 200) {
+      return JSON.parse(response.getContentText());
+    }
+  } catch(e) {
+    Logger.log("Error fetching LINE user profile: " + e.message);
+  }
+  return null;
+}
+
+/**
+ * Route text inputs: Classifies user message and performs appropriate logging
+ */
+function handleTextMessage(lineUserId, text) {
+  var trimmed = text.trim().toLowerCase();
+  
+  // Custom dashboard trigger command
+  if (trimmed === "dashboard" || trimmed === "แดชบอร์ด" || trimmed === "สรุป" || trimmed === "รายงาน") {
+    var liffUrl = getLiffUrl(lineUserId);
+    pushMessage(lineUserId, {
+      type: "text",
+      text: "📊 รายงานสุขภาพของคุณ\n\nท่านสามารถเปิดดูประวัติแคลอรี สารอาหารหลัก และความคืบหน้าการลดน้ำหนักได้ที่ลิงก์ด้านล่างนี้เลยครับ:\n" + liffUrl
+    });
+    return;
+  }
+  
+  // Call Gemini once to classify and parse everything (prevents timeouts)
+  var result = analyzeUserInput(text);
+  
+  if (result.type === "weight") {
+    // Log weight
+    var weight = result.weight;
+    logWeight(lineUserId, weight);
+    var summary = getDailySummary(lineUserId);
+    sendFlexWeightLog(lineUserId, weight, summary);
+    
+  } else if (result.type === "exercise") {
+    // Log exercise
+    var exData = {
+      name: result.name || "ออกกำลังกาย",
+      calories: result.calories || 200,
+      duration: result.duration || 0,
+      reps: result.reps || 0,
+      matched_english_name: result.matched_english_name || ""
+    };
+    logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "manual");
+    var summary = getDailySummary(lineUserId);
+    sendFlexExerciseLog(lineUserId, exData, summary);
+    
+  } else {
+    // Log food
+    var foodData = {
+      meal_type: result.meal_type || "snack",
+      food_name: result.food_name || text,
+      calories: result.calories || 350,
+      protein: result.protein || 0,
+      carbs: result.carbs || 0,
+      fat: result.fat || 0,
+      sugar: result.sugar || 0,
+      sodium: result.sodium || 0,
+      cholesterol: result.cholesterol || 0,
+      ingredients: result.ingredients || "ไม่ระบุ"
+    };
+    logFood(
+      lineUserId,
+      foodData.meal_type,
+      foodData.food_name,
+      foodData.calories,
+      foodData.protein,
+      foodData.carbs,
+      foodData.fat,
+      "", // No photo URL for text logs
+      foodData.sugar,
+      foodData.sodium,
+      foodData.cholesterol,
+      foodData.ingredients
+    );
+    var summary = getDailySummary(lineUserId);
+    sendFlexFoodLog(lineUserId, foodData, summary);
+  }
+}
+
+/**
+ * Downloads image from LINE, parses with Gemini AI, and logs it as food
+ */
+function handleImageMessage(lineUserId, messageId) {
+  try {
+    // 1. Download image content in Base64 from LINE API
+    var imageData = getLineContentBase64(messageId);
+    
+    // 2. Call Gemini Vision API to analyze image details (food or blood test)
+    var analysisResult = parseFoodImage(imageData.base64, imageData.mimeType);
+    
+    if (analysisResult.image_type === "blood_test") {
+      // Send Flex Message for blood test verification/confirmation
+      sendFlexBloodTestLog(lineUserId, analysisResult);
+    } else {
+      // Log food item to Sheet
+      var foodData = {
+        meal_type: analysisResult.meal_type || "snack",
+        food_name: analysisResult.food_name || "อาหารจากรูปภาพ",
+        calories: analysisResult.calories || 350,
+        protein: analysisResult.protein || 0,
+        carbs: analysisResult.carbs || 0,
+        fat: analysisResult.fat || 0,
+        sugar: analysisResult.sugar || 0,
+        sodium: analysisResult.sodium || 0,
+        cholesterol: analysisResult.cholesterol || 0,
+        ingredients: analysisResult.ingredients || "ไม่ระบุ"
+      };
+      logFood(
+        lineUserId,
+        foodData.meal_type,
+        foodData.food_name,
+        foodData.calories,
+        foodData.protein,
+        foodData.carbs,
+        foodData.fat,
+        "line_message_image_" + messageId, // Identifier of the image in logs
+        foodData.sugar,
+        foodData.sodium,
+        foodData.cholesterol,
+        foodData.ingredients
+      );
+      
+      // Send beautiful summary Flex Message
+      var summary = getDailySummary(lineUserId);
+      sendFlexFoodLog(lineUserId, foodData, summary);
+    }
+    
+  } catch (e) {
+    Logger.log("handleImageMessage Error: " + e.message);
+    logErrorToSheet("handleImageMessage", lineUserId, e, "messageId: " + messageId);
+    pushMessage(lineUserId, {
+      type: "text",
+      text: "❌ ขออภัยด้วยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง หรือพิมพ์บันทึกเมนูด้วยข้อความแทนนะครับ"
+    });
+  }
+}
+
+// =========================================================================
+// Server RPC Functions (Exposed to the HTML Dashboard via google.script.run)
+// =========================================================================
+
+/**
+ * Client API: Fetches full daily data summary for the dashboard
+ */
+function getDashboardData(lineUserId, displayName) {
+  ensureUserRegistered(lineUserId, displayName);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Deletes a specific food log row
+ */
+function deleteFoodLogEntry(lineUserId, rowIndex) {
+  var success = deleteLogEntry("FoodLogs", rowIndex, lineUserId);
+  if (success) {
+    return getDailySummary(lineUserId);
+  }
+  throw new Error("Failed to delete log entry.");
+}
+
+/**
+ * Client API: Deletes a specific exercise log row
+ */
+function deleteExerciseLogEntry(lineUserId, rowIndex) {
+  var success = deleteLogEntry("ExerciseLogs", rowIndex, lineUserId);
+  if (success) {
+    return getDailySummary(lineUserId);
+  }
+  throw new Error("Failed to delete exercise entry.");
+}
+
+/**
+ * Client API: Updates user settings (BMR inputs)
+ */
+function updateUserSettings(lineUserId, data) {
+  var user = getUser(lineUserId) || { line_user_id: lineUserId };
+  
+  user.height = parseInt(data.height || user.height || 0);
+  user.target_weight = parseFloat(data.targetWeight || user.target_weight || 0);
+  user.gender = data.gender || user.gender || "male";
+  user.age = parseInt(data.age || user.age || 0);
+  user.activity_level = data.activityLevel || user.activity_level || "sedentary";
+  
+  if (data.dailyCalorieTarget) {
+    user.daily_calorie_target = parseInt(data.dailyCalorieTarget);
+  }
+  
+  saveUser(user);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Diagnostic Function: Tests sending a direct LINE message using the configured token.
+ * Run this function directly from the Apps Script editor console!
+ */
+function testSendPushMessage() {
+  var token = getLineAccessToken();
+  if (!token) {
+    Logger.log("❌ Error: LINE_CHANNEL_ACCESS_TOKEN is not configured in Script Properties.");
+    return "Error: LINE_CHANNEL_ACCESS_TOKEN is missing.";
+  }
+  
+  // Retrieve the first registered user from the sheet
+  var ss = getSpreadsheet();
+  var sheet = ss.getSheetByName("Users");
+  if (!sheet) {
+    Logger.log("❌ Error: Users sheet does not exist.");
+    return "Error: Users sheet missing.";
+  }
+  
+  var data = sheet.getDataRange().getValues();
+  if (data.length <= 1) {
+    Logger.log("❌ Error: No users registered in the Users sheet yet. Please chat with the bot first.");
+    return "Error: No users in sheet.";
+  }
+  
+  // Find the first user that is not a mock user
+  var lineUserId = ""; 
+  var displayName = "";
+  for (var i = 1; i < data.length; i++) {
+    var id = data[i][0];
+    if (id && id.toString().indexOf("Umocked") !== 0) {
+      lineUserId = id;
+      displayName = data[i][1];
+      break;
+    }
+  }
+  
+  if (!lineUserId) {
+    Logger.log("❌ Error: No real LINE User IDs found in the sheet. Please make sure you have sent a chat message to your bot in LINE first!");
+    return "Error: No real user ID found in sheet.";
+  }
+  
+  Logger.log("Attempting to send test push message to: " + displayName + " (" + lineUserId + ")");
+  
+  var url = "https://api.line.me/v2/bot/message/push";
+  var payload = {
+    to: lineUserId,
+    messages: [
+      {
+        type: "text",
+        text: "🔔 ทดสอบระบบ: การเชื่อมต่อระหว่าง Google Sheets และ LINE Bot สำเร็จแล้วครับ! แสดงว่า Token ของคุณถูกต้อง 🎉"
+      }
+    ]
+  };
+  
+  var options = {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: "Bearer " + token
+    },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  };
+  
+  try {
+    var response = UrlFetchApp.fetch(url, options);
+    var responseText = response.getContentText();
+    Logger.log("Push Message Response: " + responseText);
+    return "Response: " + responseText;
+  } catch (e) {
+    Logger.log("❌ Request Failed: " + e.message);
+    return "Request Failed: " + e.message;
+  }
+}
+
+/**
+ * Diagnostic Function: Tests all system integrations and reports their health.
+ * Run this function directly from the Apps Script editor console!
+ */
+function runDiagnostics() {
+  var report = [];
+  report.push("=== LINE Food Tracker System Diagnostics ===");
+  report.push("Timestamp: " + new Date().toString());
+  report.push("Script Timezone: " + Session.getScriptTimeZone());
+  
+  // 1. Check Spreadsheet Access
+  report.push("\n1. [Database] Checking Spreadsheet Connection...");
+  try {
+    var ss = getSpreadsheet();
+    report.push("  ✅ Connected to Spreadsheet ID: " + ss.getId());
+    report.push("  Sheet Name: " + ss.getName());
+    
+    // Check required sheets
+    var sheets = ["Users", "FoodLogs", "WeightLogs", "ExerciseLogs", "DebugLogs"];
+    for (var i = 0; i < sheets.length; i++) {
+      var s = ss.getSheetByName(sheets[i]);
+      if (s) {
+        report.push("  ✅ Sheet '" + sheets[i] + "' exists (" + s.getLastRow() + " rows)");
+      } else {
+        report.push("  ❌ Sheet '" + sheets[i] + "' IS MISSING!");
+      }
+    }
+  } catch (e) {
+    report.push("  ❌ Spreadsheet connection FAILED: " + e.message);
+  }
+  
+  // 2. Check LINE Channel Access Token
+  report.push("\n2. [LINE API] Checking Channel Access Token...");
+  var lineToken = getLineAccessToken();
+  if (!lineToken) {
+    report.push("  ❌ LINE_CHANNEL_ACCESS_TOKEN is missing from Script Properties.");
+  } else {
+    report.push("  ✅ LINE_CHANNEL_ACCESS_TOKEN exists (Length: " + lineToken.length + ")");
+    // Test fetch LINE profile for a mock ID or get bot info
+    var url = "https://api.line.me/v2/bot/info"; // Line bot info endpoint is lightweight and doesn't need userId
+    var options = {
+      method: "get",
+      headers: { Authorization: "Bearer " + lineToken },
+      muteHttpExceptions: true
+    };
+    try {
+      var response = UrlFetchApp.fetch(url, options);
+      var code = response.getResponseCode();
+      if (code === 200) {
+        var botInfo = JSON.parse(response.getContentText());
+        report.push("  ✅ LINE Bot Info API Connection Successful!");
+        report.push("     Bot Name: " + botInfo.displayName);
+        report.push("     Bot ID: " + botInfo.basicId);
+      } else {
+        report.push("  ❌ LINE Bot Info API Connection Failed with HTTP Status " + code);
+        report.push("     Response: " + response.getContentText());
+      }
+    } catch (e) {
+      report.push("  ❌ LINE API request failed: " + e.message);
+    }
+  }
+  
+  // 3. Check Gemini API Connection
+  report.push("\n3. [Gemini AI API] Checking Gemini API Key...");
+  var geminiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+  if (!geminiKey) {
+    report.push("  ❌ GEMINI_API_KEY is missing from Script Properties.");
+  } else {
+    report.push("  ✅ GEMINI_API_KEY exists (Length: " + geminiKey.length + ")");
+    // Test Gemini connection with a tiny prompt
+    try {
+      var result = analyzeUserInput("Hello, test Gemini response");
+      if (result) {
+        report.push("  ✅ Gemini API Connection Successful!");
+        report.push("     Response Type: " + result.type);
+      } else {
+        report.push("  ❌ Gemini API returned null or invalid result.");
+      }
+    } catch (e) {
+      report.push("  ❌ Gemini API call failed: " + e.message);
+    }
+  }
+  
+  // 4. Check LIFF ID
+  report.push("\n4. [LIFF] Checking LIFF Configuration...");
+  var liffId = PropertiesService.getScriptProperties().getProperty("LIFF_ID");
+  if (!liffId) {
+    report.push("  ⚠️ LIFF_ID is missing from Script Properties. Falling back to GAS Web App URL.");
+  } else {
+    report.push("  ✅ LIFF_ID exists: " + liffId);
+    report.push("  Dashboard URL: " + getLiffUrl());
+  }
+  
+  // 5. Check Web App URL / Deployment
+  report.push("\n5. [Deployment] Checking Web App Webhook URL...");
+  try {
+    var webAppUrl = ScriptApp.getService().getUrl();
+    if (webAppUrl) {
+      report.push("  ✅ Current Script URL: " + webAppUrl);
+      report.push("  👉 Make sure this URL is registered as Webhook in LINE Developers console.");
+      report.push("  👉 Make sure your deployment has Access set to 'Anyone' (not 'Anyone with Google account' or 'Only myself').");
+    } else {
+      report.push("  ⚠️ Web App is not deployed yet or not published.");
+    }
+  } catch (e) {
+    report.push("  ⚠️ Could not retrieve Script URL (normal if not deployed as Web App yet): " + e.message);
+  }
+  
+  var finalReport = report.join("\n");
+  Logger.log("\n" + finalReport);
+  return finalReport;
+}
+
+/**
+ * Client API: Fetches user's saved workout routines
+ */
+function getWorkoutRoutines(lineUserId) {
+  ensureUserRegistered(lineUserId);
+  return getRoutines(lineUserId);
+}
+
+/**
+ * Client API: Saves a new custom workout routine
+ */
+function saveWorkoutRoutine(lineUserId, name, exercises) {
+  ensureUserRegistered(lineUserId);
+  saveRoutine(lineUserId, name, exercises);
+  return getRoutines(lineUserId);
+}
+
+/**
+ * Client API: Deletes a saved workout routine
+ */
+function deleteWorkoutRoutine(lineUserId, rowIndex) {
+  ensureUserRegistered(lineUserId);
+  deleteRoutine(lineUserId, rowIndex);
+  return getRoutines(lineUserId);
+}
+
+/**
+ * Client API: Generates a custom AI workout routine based on user profile
+ */
+function generateAIWorkout(lineUserId) {
+  ensureUserRegistered(lineUserId);
+  var summary = getDailySummary(lineUserId);
+  return generateAIWorkoutRoutine(summary.user);
+}
+
+/**
+ * Client API: Logs all exercises from a workout routine to today's log
+ */
+function logWorkoutRoutineExercises(lineUserId, exercises) {
+  ensureUserRegistered(lineUserId);
+  for (var i = 0; i < exercises.length; i++) {
+    var ex = exercises[i];
+    logExercise(lineUserId, ex.name, ex.calories, ex.duration || 0, ex.reps || 0, "routine");
+  }
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Fetches both daily log summary and custom routines in a single call.
+ * This optimizes speed by reusing connection cache and reducing HTTP roundtrips.
+ */
+function getCombinedDashboardData(lineUserId, displayName) {
+  ensureUserRegistered(lineUserId, displayName);
+  var summary = getDailySummary(lineUserId);
+  var routines = getRoutines(lineUserId);
+  return {
+    summary: summary,
+    routines: routines
+  };
+}
+
+/**
+ * Client API: Logs user weight and returns updated daily summary
+ */
+function logUserWeight(lineUserId, weight) {
+  ensureUserRegistered(lineUserId);
+  logWeight(lineUserId, weight);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Chat with Gemini using daily summary and chat history context
+ */
+function chatWithGemini(userMessage, chatHistory, summaryContext) {
+  return callGeminiChat(userMessage, chatHistory, summaryContext);
+}
+
+/**
+ * Client API: Logs blood test data and returns updated daily summary
+ */
+function saveUserBloodTest(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  logBloodTest(lineUserId, data);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Saves a batch of workout routines (e.g. AI 5-day workout program)
+ */
+function saveWorkoutRoutinesBatch(lineUserId, routinesList) {
+  ensureUserRegistered(lineUserId);
+  saveRoutinesBatch(lineUserId, routinesList);
+  return getRoutines(lineUserId);
+}
