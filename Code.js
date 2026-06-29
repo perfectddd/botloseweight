@@ -8,6 +8,28 @@
  * Renders the LIFF Dashboard Web App
  */
 function doGet(e) {
+  if (e && e.parameter && e.parameter.debug) {
+    try {
+      var ss = getSpreadsheet();
+      var debugData = {
+        spreadsheetId: ss.getId(),
+        sheets: ss.getSheets().map(function(s) { return s.getName(); }),
+        usersCount: getSheetDataAsJson("Users").length,
+        usersList: getSheetDataAsJson("Users").map(function(u) {
+          return { id: u.line_user_id, name: u.display_name, current_weight: u.current_weight };
+        }),
+        foodLogsCount: getSheetDataAsJson("FoodLogs").length,
+        exerciseLogsCount: getSheetDataAsJson("ExerciseLogs").length,
+        weightLogsCount: getSheetDataAsJson("WeightLogs").length
+      };
+      return ContentService.createTextOutput(JSON.stringify(debugData, null, 2))
+        .setMimeType(ContentService.MimeType.JSON);
+    } catch(err) {
+      return ContentService.createTextOutput("Debug Error: " + err.message)
+        .setMimeType(ContentService.MimeType.TEXT);
+    }
+  }
+
   var template = HtmlService.createTemplateFromFile("Dashboard");
   
   var userId = "";

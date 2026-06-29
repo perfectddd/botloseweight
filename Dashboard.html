@@ -1590,6 +1590,8 @@
         google.script.run
           .withSuccessHandler(function(data) {
             console.log("Successfully fetched data from Sheets. Rendering dashboard...");
+            console.log("data.summary:", JSON.stringify(data.summary));
+            console.log("data.routines:", JSON.stringify(data.routines));
             renderDashboard(data.summary);
             renderRoutines(data.routines);
             checkUrlActions();
