@@ -450,6 +450,51 @@ function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, 
 /**
  * Gets the latest logged weight for a user
  */
+function parseSafeDate(dateVal) {
+  if (!dateVal) return null;
+  if (dateVal instanceof Date) {
+    if (isNaN(dateVal.getTime())) return null;
+    return dateVal;
+  }
+  
+  if (typeof dateVal === 'number') {
+    var d = new Date(dateVal);
+    if (!isNaN(d.getTime())) return d;
+  }
+  
+  var str = String(dateVal).trim();
+  if (str === "") return null;
+  
+  // Try standard Date parsing
+  var d = new Date(str);
+  if (!isNaN(d.getTime())) return d;
+  
+  // Try parsing dd/MM/yyyy (common in Thailand)
+  try {
+    var match = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (match) {
+      var day = parseInt(match[1]);
+      var month = parseInt(match[2]) - 1;
+      var year = parseInt(match[3]);
+      var hour = match[4] ? parseInt(match[4]) : 0;
+      var min = match[5] ? parseInt(match[5]) : 0;
+      var sec = match[6] ? parseInt(match[6]) : 0;
+      
+      var constructedDate = new Date(year, month, day, hour, min, sec);
+      if (!isNaN(constructedDate.getTime())) {
+        return constructedDate;
+      }
+    }
+  } catch (e) {
+    Logger.log("Error parsing date: " + e.message);
+  }
+  
+  return null;
+}
+
+/**
+ * Gets the latest logged weight for a user
+ */
 function getLatestWeight(lineUserId) {
   var logs = getSheetDataAsJson("WeightLogs");
   var latestWeight = null;
@@ -457,10 +502,13 @@ function getLatestWeight(lineUserId) {
   
   for (var i = 0; i < logs.length; i++) {
     if (logs[i].line_user_id === lineUserId) {
-      var logTime = new Date(logs[i].timestamp).getTime();
-      if (logTime > latestTime) {
-        latestTime = logTime;
-        latestWeight = parseFloat(logs[i].weight);
+      var d = parseSafeDate(logs[i].timestamp);
+      if (d) {
+        var logTime = d.getTime();
+        if (logTime > latestTime) {
+          latestTime = logTime;
+          latestWeight = parseFloat(logs[i].weight);
+        }
       }
     }
   }
@@ -468,9 +516,10 @@ function getLatestWeight(lineUserId) {
 }
 
 function isToday(date) {
-  if (!date) return false;
+  var d = parseSafeDate(date);
+  if (!d) return false;
   var todayStr = Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd");
-  var testDateStr = Utilities.formatDate(new Date(date), "GMT+7", "yyyy-MM-dd");
+  var testDateStr = Utilities.formatDate(d, "GMT+7", "yyyy-MM-dd");
   return todayStr === testDateStr;
 }
 
@@ -478,19 +527,19 @@ function isToday(date) {
  * Helper to check if a date is within the past 7 days (including today)
  */
 function isWithinPast7Days(date) {
-  if (!date) return false;
+  var d = parseSafeDate(date);
+  if (!d) return false;
   
   var today = new Date();
-  var testDate = new Date(date);
   
   // Format both in GMT+7 to compare dates correctly
-  var testDateStr = Utilities.formatDate(testDate, "GMT+7", "yyyy-MM-dd");
+  var testDateStr = Utilities.formatDate(d, "GMT+7", "yyyy-MM-dd");
   
   // Generate list of past 7 days strings
   for (var i = 0; i < 7; i++) {
-    var d = new Date();
-    d.setDate(today.getDate() - i);
-    var dStr = Utilities.formatDate(d, "GMT+7", "yyyy-MM-dd");
+    var day = new Date();
+    day.setDate(today.getDate() - i);
+    var dStr = Utilities.formatDate(day, "GMT+7", "yyyy-MM-dd");
     if (testDateStr === dStr) {
       return true;
     }
@@ -554,6 +603,7 @@ function getDailySummary(lineUserId) {
       sodium += parseFloat(log.sodium || 0);
       cholesterol += parseFloat(log.cholesterol || 0);
       
+      var logDate = parseSafeDate(log.timestamp) || new Date();
       todayFoodList.push({
         id: log._rowIndex, // Use row number as ID for easy deletion
         name: log.food_name,
@@ -567,7 +617,7 @@ function getDailySummary(lineUserId) {
         cholesterol: Math.round(log.cholesterol || 0),
         ingredients: log.ingredients || "",
         photoUrl: log.photo_url,
-        time: Utilities.formatDate(new Date(log.timestamp), "GMT+7", "HH:mm")
+        time: Utilities.formatDate(logDate, "GMT+7", "HH:mm")
       });
     }
   }
@@ -584,10 +634,11 @@ function getDailySummary(lineUserId) {
       if (isWithinPast7Days(exLog.timestamp)) {
         var timeLabel = "";
         var timeZone = "GMT+7";
+        var exDate = parseSafeDate(exLog.timestamp) || new Date();
         if (isToday(exLog.timestamp)) {
-          timeLabel = Utilities.formatDate(new Date(exLog.timestamp), timeZone, "HH:mm");
+          timeLabel = Utilities.formatDate(exDate, timeZone, "HH:mm");
         } else {
-          timeLabel = Utilities.formatDate(new Date(exLog.timestamp), timeZone, "dd MMM HH:mm");
+          timeLabel = Utilities.formatDate(exDate, timeZone, "dd MMM HH:mm");
         }
         
         todayExerciseList.push({
@@ -598,7 +649,7 @@ function getDailySummary(lineUserId) {
           reps: exLog.reps || 0,
           source: exLog.source,
           time: timeLabel,
-          _timestamp: new Date(exLog.timestamp).getTime()
+          _timestamp: exDate.getTime()
         });
       }
     }
@@ -614,9 +665,10 @@ function getDailySummary(lineUserId) {
   for (var k = 0; k < weightLogs.length; k++) {
     var wLog = weightLogs[k];
     if (wLog.line_user_id === lineUserId) {
+      var wDate = parseSafeDate(wLog.timestamp) || new Date();
       userWeightLogs.push({
         weight: parseFloat(wLog.weight),
-        date: Utilities.formatDate(new Date(wLog.timestamp), "GMT+7", "dd MMM")
+        date: Utilities.formatDate(wDate, "GMT+7", "dd MMM")
       });
     }
   }
@@ -788,11 +840,14 @@ function get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs) {
     var fLog = foodLogs[j];
     if (fLog.line_user_id === lineUserId && fLog.timestamp) {
       try {
-        var fDateStr = Utilities.formatDate(new Date(fLog.timestamp), timeZone, "yyyy-MM-dd");
-        for (var k = 0; k < history.length; k++) {
-          if (history[k].dateKey === fDateStr) {
-            history[k].consumed += parseFloat(fLog.calories || 0);
-            break;
+        var fDate = parseSafeDate(fLog.timestamp);
+        if (fDate) {
+          var fDateStr = Utilities.formatDate(fDate, timeZone, "yyyy-MM-dd");
+          for (var k = 0; k < history.length; k++) {
+            if (history[k].dateKey === fDateStr) {
+              history[k].consumed += parseFloat(fLog.calories || 0);
+              break;
+            }
           }
         }
       } catch (err) {
@@ -806,11 +861,14 @@ function get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs) {
     var eLog = exerciseLogs[m];
     if (eLog.line_user_id === lineUserId && eLog.timestamp) {
       try {
-        var eDateStr = Utilities.formatDate(new Date(eLog.timestamp), timeZone, "yyyy-MM-dd");
-        for (var n = 0; n < history.length; n++) {
-          if (history[n].dateKey === eDateStr) {
-            history[n].burned += parseFloat(eLog.calories_burned || 0);
-            break;
+        var eDate = parseSafeDate(eLog.timestamp);
+        if (eDate) {
+          var eDateStr = Utilities.formatDate(eDate, timeZone, "yyyy-MM-dd");
+          for (var n = 0; n < history.length; n++) {
+            if (history[n].dateKey === eDateStr) {
+              history[n].burned += parseFloat(eLog.calories_burned || 0);
+              break;
+            }
           }
         }
       } catch (err) {
