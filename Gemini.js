@@ -68,9 +68,9 @@ function analyzeUserInput(text) {
   var systemInstruction = "You are a professional health and fitness AI assistant.\n" +
                           "Analyze the user's input in Thai or English and determine if they are logging food, weight, or exercise.\n" +
                           "Return ONLY a valid JSON object matching one of these structures based on the type:\n" +
-                          "- For food: {\"type\": \"food\", \"food_name\": string (in Thai, e.g. 'ข้าวมันไก่ผสมหมูกรอบ'), \"calories\": number (kcal), \"protein\": number (g), \"carbs\": number (g), \"fat\": number (g), \"sugar\": number (g), \"sodium\": number (mg), \"cholesterol\": number (mg), \"ingredients\": string (comma-separated list of raw ingredients in Thai, e.g. 'ข้าวหอมมะลิ, อกไก่ต้ม, น้ำมันพืช, กระเทียม, ซีอิ๊วขาว'), \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack')}\n" +
+                          "- For food: {\"type\": \"food\", \"food_name\": string (in Thai, e.g. 'ข้าวมันไก่ผสมหมูกรอบ'), \"calories\": number (kcal), \"protein\": number (g), \"carbs\": number (g), \"fat\": number (g), \"sugar\": number (g), \"sodium\": number (mg), \"cholesterol\": number (mg), \"phosphorus\": number (mg), \"potassium\": number (mg), \"ingredients\": string (comma-separated list of raw ingredients in Thai, e.g. 'ข้าวหอมมะลิ, อกไก่ต้ม, น้ำมันพืช, กระเทียม, ซีอิ๊วขาว'), \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack')}\n" +
                           "- For weight: {\"type\": \"weight\", \"weight\": number (kg, e.g. 70.5)}\n" +
-                          "- For exercise: {\"type\": \"exercise\", \"name\": string (in Thai, e.g. 'วิ่งจ็อกกิ้ง'), \"duration\": number (minutes, set for cardio/duration-based activities, otherwise 0), \"reps\": number (reps/times, set for weight training/strength/reps-based activities like squats or pushups, otherwise 0), \"calories\": number (kcal burned, estimate if not specified)}\n" +
+                          "- For exercise: {\"type\": \"exercise\", \"name\": string (in Thai, e.g. 'วิดพื้น'), \"matched_english_name\": string (the matching standard exercise name in lowercase from the exercises-dataset, e.g. 'push-up', 'squat', 'bench press', 'running', 'walking', 'jumping jack', 'sit-up', 'plank', 'pull-up' if it matches, otherwise empty string), \"duration\": number (minutes, set for cardio/duration-based activities, otherwise 0), \"reps\": number (reps/times, set for weight training/strength/reps-based activities like squats or pushups, otherwise 0), \"calories\": number (kcal burned, estimate if not specified)}\n" +
                           "Do not include markdown wrappers (```json) or any extra text. Return ONLY the raw JSON.";
                           
   var payload = {
@@ -109,6 +109,8 @@ function analyzeUserInput(text) {
       sugar: 5,
       sodium: 400,
       cholesterol: 10,
+      phosphorus: 0,
+      potassium: 0,
       ingredients: "ไม่ระบุส่วนประกอบ",
       meal_type: "snack"
     };
@@ -116,13 +118,13 @@ function analyzeUserInput(text) {
 }
 
 /**
- * Step 2: Analyzes image (base64) and classifies/extracts details (food or blood test report)
+ * Step 2: Analyzes a health image and extracts food, workout, or blood-test details.
  */
 function parseFoodImage(base64Image, mimeType) {
-  var systemInstruction = "You are an AI health assistant. First, analyze the uploaded image and determine if it is a food/dish image OR a medical blood test report/document.\n" +
+  var systemInstruction = "You are an AI health assistant. Analyze the uploaded image and classify it as food, exercise, blood_test, or unsupported. Only classify exercise when a person is visibly performing a workout or the image clearly shows a workout/activity summary. Do not infer exercise from ordinary portraits.\n" +
                           "Return ONLY a valid JSON object matching this schema:\n" +
                           "{\n" +
-                          "  \"image_type\": \"food\" | \"blood_test\",\n" +
+                          "  \"image_type\": \"food\" | \"exercise\" | \"blood_test\" | \"unsupported\",\n" +
                           "  // Populate these if image_type is \"food\":\n" +
                           "  \"food_name\": string (in Thai, e.g. 'ข้าวผัดกะเพราไข่ดาว'),\n" +
                           "  \"calories\": number (kcal),\n" +
@@ -132,8 +134,16 @@ function parseFoodImage(base64Image, mimeType) {
                           "  \"sugar\": number (g),\n" +
                           "  \"sodium\": number (mg),\n" +
                           "  \"cholesterol\": number (mg),\n" +
+                          "  \"phosphorus\": number (mg),\n" +
+                          "  \"potassium\": number (mg),\n" +
                           "  \"ingredients\": string (comma-separated list of raw ingredients in Thai),\n" +
                           "  \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack'),\n" +
+                          "  // Populate these if image_type is \"exercise\":\n" +
+                          "  \"name\": string (exercise/activity name in Thai),\n" +
+                          "  \"matched_english_name\": string (standard lowercase English exercise name when known, otherwise empty),\n" +
+                          "  \"duration\": number (minutes visible in an activity summary; otherwise a conservative estimate),\n" +
+                          "  \"reps\": number (only when repetitions are visible or reliably inferable; otherwise 0),\n" +
+                          "  \"calories_burned\": number (kcal visible in a summary; otherwise a conservative estimate),\n" +
                           "  // Populate these if image_type is \"blood_test\" (extract numeric values from document):\n" +
                           "  \"sugar\": number (FBS, Fasting Blood Sugar in mg/dL),\n" +
                           "  \"cholesterol\": number (Total Cholesterol in mg/dL),\n" +
@@ -142,7 +152,14 @@ function parseFoodImage(base64Image, mimeType) {
                           "  \"ldl\": number (LDL in mg/dL),\n" +
                           "  \"uric_acid\": number (Uric Acid in mg/dL),\n" +
                           "  \"bun\": number (BUN in mg/dL),\n" +
-                          "  \"creatinine\": number (Creatinine in mg/dL)\n" +
+                          "  \"creatinine\": number (Creatinine in mg/dL),\n" +
+                          "  \"test_date\": string (date shown on report, ISO YYYY-MM-DD when possible),\n" +
+                          "  \"hba1c\": number (HbA1c in %),\n" +
+                          "  \"egfr\": number (eGFR in mL/min/1.73m2),\n" +
+                          "  \"potassium\": number (mg/dL or lab unit shown),\n" +
+                          "  \"phosphorus\": number (mg/dL or lab unit shown),\n" +
+                          "  \"ast\": number (U/L), \"alt\": number (U/L),\n" +
+                          "  \"hemoglobin\": number (g/dL), \"wbc\": number, \"platelets\": number\n" +
                           "}\n" +
                           "Do not include markdown wrappers. Return ONLY raw JSON.";
 
@@ -156,7 +173,7 @@ function parseFoodImage(base64Image, mimeType) {
           }
         },
         {
-          text: "Identify this image. If it is food, estimate its name, calories, macros, micros, and ingredients. If it is a blood test report, extract the key laboratory metrics. Return JSON."
+          text: "Identify this health image. Extract food nutrition, workout activity, or blood-test metrics as appropriate. If none applies, return image_type unsupported. Return JSON."
         }
       ]
     }],
@@ -179,21 +196,37 @@ function parseFoodImage(base64Image, mimeType) {
     return JSON.parse(cleanedJson);
   } catch (e) {
     Logger.log("Error analyzing image: " + e.message);
-    // Safe default fallback
+    // Fail closed: an analysis failure must never create an accidental food log.
     return {
-      image_type: "food",
-      food_name: "ภาพที่ส่งมาไม่สามารถวิเคราะห์ได้",
-      calories: 0,
-      protein: 0,
-      carbs: 0,
-      fat: 0,
-      sugar: 0,
-      sodium: 0,
-      cholesterol: 0,
-      ingredients: "",
-      meal_type: "snack"
+      image_type: "unsupported",
+      error: "image_analysis_failed"
     };
   }
+}
+
+/**
+ * Estimates nutrition for a home-made meal from ingredients and seasonings.
+ */
+function analyzeCustomMeal(menuName, ingredients, seasonings, servings) {
+  var servingCount = Math.max(1, parseInt(servings, 10) || 1);
+  var systemInstruction = "You are a Thai nutrition assistant. Estimate nutrition PER SERVING for a home-made menu from the exact ingredients, quantities, seasonings, and total serving count supplied by the user. Be conservative, never invent ingredients, and return ONLY valid JSON with this schema: " +
+    "{\"food_name\":string,\"calories\":number,\"protein\":number,\"carbs\":number,\"fat\":number,\"sugar\":number,\"sodium\":number,\"cholesterol\":number,\"phosphorus\":number,\"potassium\":number}.";
+
+  var payload = {
+    contents: [{
+      parts: [{
+        text: "Menu: " + menuName + "\nIngredients and quantities: " + ingredients + "\nSeasonings and quantities: " + (seasonings || "none") + "\nTotal servings: " + servingCount
+      }]
+    }],
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    generationConfig: {
+      responseMimeType: "application/json",
+      thinkingConfig: { thinkingBudget: 0 }
+    }
+  };
+
+  var rawResponse = callGeminiAPI(payload);
+  return JSON.parse(cleanJsonResponse(rawResponse));
 }
 
 /**
@@ -359,6 +392,8 @@ function callGeminiChat(userMessage, chatHistory, summaryContext) {
                    "กรดยูริก " + (bloodTest.uricAcid || bloodTest.uric_acid || 0) + " mg/dL, " +
                    "BUN " + bloodTest.bun + " mg/dL, " +
                    "Creatinine " + bloodTest.creatinine + " mg/dL";
+    bloodContext += ", HbA1c " + (bloodTest.hba1c || 0) + "%, eGFR " + (bloodTest.egfr || 0) +
+                    ", Potassium " + (bloodTest.potassium || 0) + ", Phosphorus " + (bloodTest.phosphorus || 0);
   }
   
   var systemInstruction = "You are a professional and friendly Thai personal coach, nutritionist, and health consultant. You have access to the user's real-time daily metrics:\n" +
@@ -368,11 +403,13 @@ function callGeminiChat(userMessage, chatHistory, summaryContext) {
                           "Daily Calorie Target: " + userProfile.dailyCalorieTarget + " kcal\n" +
                           "Nutrition Today: Consumed: " + nutrition.consumed + " kcal, Burned: " + nutrition.burned + " kcal, Net: " + nutrition.net + " kcal, Remaining: " + nutrition.remaining + " kcal\n" +
                           "Macros Today: Protein: " + nutrition.macros.protein + "g, Carbs: " + nutrition.macros.carbs + "g, Fat: " + nutrition.macros.fat + "g\n" +
-                          "Micros Today: Sugar: " + nutrition.micros.sugar + "g, Sodium: " + nutrition.micros.sodium + "mg, Cholesterol: " + nutrition.micros.cholesterol + "mg\n" +
-                          "Blood Test Results: " + bloodContext + "\n\n" +
+                          "Micros Today: Sugar: " + nutrition.micros.sugar + "g, Sodium: " + nutrition.micros.sodium + "mg, Cholesterol: " + nutrition.micros.cholesterol + "mg, Phosphorus: " + (nutrition.micros.phosphorus || 0) + "mg, Potassium: " + (nutrition.micros.potassium || 0) + "mg\n" +
+                          "Health conditions: " + (userProfile.healthConditions || "none") + "\n" +
+                          "Blood Test Results: " + bloodContext + "\n" +
+                          "Nutrition limits: " + JSON.stringify(summaryContext.nutrition.targets || {}) + "\n\n" +
                           "Instructions:\n" +
                           "1. Answer user health/nutrition/fitness questions based on their real metrics listed above.\n" +
-                          "2. Proactively warn if their metrics (e.g. sugar, sodium, fat, cholesterol, or blood test values) are too high/low. For example: if blood sugar is > 100 mg/dL, recommend limiting simple carbs; if total cholesterol is > 200 mg/dL, warn about saturated fat and high cholesterol foods.\n" +
+                          "2. Proactively warn if their metrics (e.g. sugar, sodium, fat, cholesterol, phosphorus, potassium, or blood test values) are too high/low. For example: if phosphorus is > 800 mg, warn them to limit high-phosphorus foods; if potassium is > 2000 mg, warn them to limit high-potassium foods.\n" +
                           "3. Keep answers concise (1-4 sentences), highly practical, and in friendly Thai. Use health emojis. Be positive and motivating!";
   
   var contents = [];

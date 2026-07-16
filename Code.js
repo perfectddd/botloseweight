@@ -8,6 +8,30 @@
  * Renders the LIFF Dashboard Web App
  */
 function doGet(e) {
+  if (e && e.parameter && e.parameter.debug) {
+    try {
+      var expectedDebugToken = PropertiesService.getScriptProperties().getProperty("DEBUG_TOKEN");
+      if (!expectedDebugToken || e.parameter.debug !== expectedDebugToken) {
+        return ContentService.createTextOutput("Not found")
+          .setMimeType(ContentService.MimeType.TEXT);
+      }
+      var ss = getSpreadsheet();
+      var debugData = {
+        spreadsheetId: ss.getId(),
+        sheets: ss.getSheets().map(function(s) { return s.getName(); }),
+        usersCount: getSheetDataAsJson("Users").length,
+        foodLogsCount: getSheetDataAsJson("FoodLogs").length,
+        exerciseLogsCount: getSheetDataAsJson("ExerciseLogs").length,
+        weightLogsCount: getSheetDataAsJson("WeightLogs").length
+      };
+      return ContentService.createTextOutput(JSON.stringify(debugData, null, 2))
+        .setMimeType(ContentService.MimeType.JSON);
+    } catch(err) {
+      return ContentService.createTextOutput("Debug Error: " + err.message)
+        .setMimeType(ContentService.MimeType.TEXT);
+    }
+  }
+
   var template = HtmlService.createTemplateFromFile("Dashboard");
   
   var userId = "";
@@ -49,13 +73,21 @@ function doGet(e) {
     }
   }
   
+  if (userId) {
+    userId = userId.replace(/^["']|["']$/g, "").trim();
+  }
+  if (displayName) {
+    displayName = displayName.replace(/^["']|["']$/g, "").trim();
+  }
+
   // Pass query parameters to the HTML template (avoids LIFF init hanging inside sandboxed iframe on mobile)
   template.urlUserId = userId;
   template.urlDisplayName = displayName;
   
   return template.evaluate()
     .setTitle("LINE Food Tracker Dashboard")
-    .addMetaTag("viewport", "width=device-width, initial-scale=1.0");
+    .addMetaTag("viewport", "width=device-width, initial-scale=1.0")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 /**
@@ -92,7 +124,7 @@ function doPost(e) {
           // Unsupported message type reply
           pushMessage(lineUserId, {
             type: "text",
-            text: "สวัสดีครับ! บอทรับเฉพาะข้อความตัวอักษรเพื่อบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย หรือส่งภาพถ่ายอาหารมาให้วิเคราะห์ได้เลยครับ 🍽️"
+            text: "สวัสดีครับ! บอทรองรับข้อความสำหรับบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย และรูปอาหาร รูป workout หรือผลตรวจเลือดครับ 🍽️🏃"
           });
         }
       }
@@ -200,7 +232,8 @@ function handleTextMessage(lineUserId, text) {
       name: result.name || "ออกกำลังกาย",
       calories: result.calories || 200,
       duration: result.duration || 0,
-      reps: result.reps || 0
+      reps: result.reps || 0,
+      matched_english_name: result.matched_english_name || ""
     };
     logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "manual");
     var summary = getDailySummary(lineUserId);
@@ -208,59 +241,115 @@ function handleTextMessage(lineUserId, text) {
     
   } else {
     // Log food
+    var foodData = {
+      meal_type: result.meal_type || "snack",
+      food_name: result.food_name || text,
+      calories: result.calories || 350,
+      protein: result.protein || 0,
+      carbs: result.carbs || 0,
+      fat: result.fat || 0,
+      sugar: result.sugar || 0,
+      sodium: result.sodium || 0,
+      cholesterol: result.cholesterol || 0,
+      ingredients: result.ingredients || "ไม่ระบุ",
+      phosphorus: result.phosphorus || 0,
+      potassium: result.potassium || 0
+    };
     logFood(
       lineUserId,
-      result.meal_type || "snack",
-      result.food_name || text,
-      result.calories || 350,
-      result.protein || 10,
-      result.carbs || 45,
-      result.fat || 12,
+      foodData.meal_type,
+      foodData.food_name,
+      foodData.calories,
+      foodData.protein,
+      foodData.carbs,
+      foodData.fat,
       "", // No photo URL for text logs
-      result.sugar || 0,
-      result.sodium || 0,
-      result.cholesterol || 0,
-      result.ingredients || ""
+      foodData.sugar,
+      foodData.sodium,
+      foodData.cholesterol,
+      foodData.ingredients,
+      foodData.phosphorus,
+      foodData.potassium
     );
     var summary = getDailySummary(lineUserId);
-    sendFlexFoodLog(lineUserId, result, summary);
+    sendFlexFoodLog(lineUserId, foodData, summary);
   }
 }
 
 /**
- * Downloads image from LINE, parses with Gemini AI, and logs it as food
+ * Downloads an image from LINE and logs food, workout, or blood-test data.
  */
 function handleImageMessage(lineUserId, messageId) {
   try {
     // 1. Download image content in Base64 from LINE API
     var imageData = getLineContentBase64(messageId);
     
-    // 2. Call Gemini Vision API to analyze image details (food or blood test)
+    // 2. Call Gemini Vision API to analyze health-image details
     var analysisResult = parseFoodImage(imageData.base64, imageData.mimeType);
     
     if (analysisResult.image_type === "blood_test") {
       // Send Flex Message for blood test verification/confirmation
       sendFlexBloodTestLog(lineUserId, analysisResult);
+    } else if (analysisResult.image_type === "exercise") {
+      var exerciseData = {
+        name: analysisResult.name || "ออกกำลังกายจากรูปภาพ",
+        calories: Math.max(0, Number(analysisResult.calories_burned || analysisResult.calories) || 0),
+        duration: Math.max(0, Number(analysisResult.duration) || 0),
+        reps: Math.max(0, Number(analysisResult.reps) || 0),
+        matched_english_name: analysisResult.matched_english_name || ""
+      };
+      logExercise(
+        lineUserId,
+        exerciseData.name,
+        exerciseData.calories,
+        exerciseData.duration,
+        exerciseData.reps,
+        "image",
+        "line_message_image_" + messageId
+      );
+      var exerciseSummary = getDailySummary(lineUserId);
+      sendFlexExerciseLog(lineUserId, exerciseData, exerciseSummary);
+    } else if (analysisResult.image_type === "unsupported") {
+      pushMessage(lineUserId, {
+        type: "text",
+        text: "ยังไม่พบอาหาร การออกกำลังกาย หรือผลตรวจเลือดที่ชัดเจนในรูปนี้ครับ กรุณาส่งรูปที่เห็นกิจกรรม/หน้าสรุป workout ชัด ๆ หรือพิมพ์รายละเอียดเพิ่มเติมครับ"
+      });
     } else {
       // Log food item to Sheet
+      var foodData = {
+        meal_type: analysisResult.meal_type || "snack",
+        food_name: analysisResult.food_name || "อาหารจากรูปภาพ",
+        calories: analysisResult.calories || 350,
+        protein: analysisResult.protein || 0,
+        carbs: analysisResult.carbs || 0,
+        fat: analysisResult.fat || 0,
+        sugar: analysisResult.sugar || 0,
+        sodium: analysisResult.sodium || 0,
+        cholesterol: analysisResult.cholesterol || 0,
+        ingredients: analysisResult.ingredients || "ไม่ระบุ",
+        phosphorus: analysisResult.phosphorus || 0,
+        potassium: analysisResult.potassium || 0
+      };
       logFood(
         lineUserId,
-        analysisResult.meal_type,
-        analysisResult.food_name,
-        analysisResult.calories,
-        analysisResult.protein,
-        analysisResult.carbs,
-        analysisResult.fat,
+        foodData.meal_type,
+        foodData.food_name,
+        foodData.calories,
+        foodData.protein,
+        foodData.carbs,
+        foodData.fat,
         "line_message_image_" + messageId, // Identifier of the image in logs
-        analysisResult.sugar || 0,
-        analysisResult.sodium || 0,
-        analysisResult.cholesterol || 0,
-        analysisResult.ingredients || ""
+        foodData.sugar,
+        foodData.sodium,
+        foodData.cholesterol,
+        foodData.ingredients,
+        foodData.phosphorus,
+        foodData.potassium
       );
       
       // Send beautiful summary Flex Message
       var summary = getDailySummary(lineUserId);
-      sendFlexFoodLog(lineUserId, analysisResult, summary);
+      sendFlexFoodLog(lineUserId, foodData, summary);
     }
     
   } catch (e) {
@@ -268,7 +357,7 @@ function handleImageMessage(lineUserId, messageId) {
     logErrorToSheet("handleImageMessage", lineUserId, e, "messageId: " + messageId);
     pushMessage(lineUserId, {
       type: "text",
-      text: "❌ ขออภัยด้วยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง หรือพิมพ์บันทึกเมนูด้วยข้อความแทนนะครับ"
+      text: "❌ ขออภัยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่ หรือพิมพ์รายละเอียดอาหาร/การออกกำลังกายแทนครับ"
     });
   }
 }
@@ -289,7 +378,7 @@ function getDashboardData(lineUserId, displayName) {
  * Client API: Deletes a specific food log row
  */
 function deleteFoodLogEntry(lineUserId, rowIndex) {
-  var success = deleteLogEntry("FoodLogs", rowIndex);
+  var success = deleteLogEntry("FoodLogs", rowIndex, lineUserId);
   if (success) {
     return getDailySummary(lineUserId);
   }
@@ -300,7 +389,7 @@ function deleteFoodLogEntry(lineUserId, rowIndex) {
  * Client API: Deletes a specific exercise log row
  */
 function deleteExerciseLogEntry(lineUserId, rowIndex) {
-  var success = deleteLogEntry("ExerciseLogs", rowIndex);
+  var success = deleteLogEntry("ExerciseLogs", rowIndex, lineUserId);
   if (success) {
     return getDailySummary(lineUserId);
   }
@@ -318,9 +407,14 @@ function updateUserSettings(lineUserId, data) {
   user.gender = data.gender || user.gender || "male";
   user.age = parseInt(data.age || user.age || 0);
   user.activity_level = data.activityLevel || user.activity_level || "sedentary";
+  user.health_conditions = String(Object.prototype.hasOwnProperty.call(data, "healthConditions") ? data.healthConditions : (user.health_conditions || "")).trim().substring(0, 500);
   
   if (data.dailyCalorieTarget) {
     user.daily_calorie_target = parseInt(data.dailyCalorieTarget);
+    user.calorie_target_mode = "manual";
+  } else {
+    user.daily_calorie_target = 0;
+    user.calorie_target_mode = "auto";
   }
   
   saveUser(user);
@@ -583,6 +677,62 @@ function getCombinedDashboardData(lineUserId, displayName) {
 function logUserWeight(lineUserId, weight) {
   ensureUserRegistered(lineUserId);
   logWeight(lineUserId, weight);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Logs manual exercise and returns updated daily summary
+ */
+function logUserExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
+  ensureUserRegistered(lineUserId);
+  logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Estimates and logs a home-made meal from user-supplied ingredients.
+ */
+function logCustomMeal(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  data = data || {};
+
+  var menuName = String(data.menuName || "").trim();
+  var ingredients = String(data.ingredients || "").trim();
+  var seasonings = String(data.seasonings || "").trim();
+  var servings = Math.max(1, Math.min(20, parseInt(data.servings, 10) || 1));
+  var allowedMeals = { breakfast: true, lunch: true, dinner: true, snack: true };
+  var mealType = allowedMeals[data.mealType] ? data.mealType : "snack";
+
+  if (!menuName || menuName.length > 120) {
+    throw new Error("กรุณาระบุชื่อเมนูไม่เกิน 120 ตัวอักษร");
+  }
+  if (!ingredients || ingredients.length > 2000 || seasonings.length > 1000) {
+    throw new Error("กรุณาระบุวัตถุดิบ และจำกัดรายละเอียดไม่เกินที่ระบบรองรับ");
+  }
+
+  var estimate = analyzeCustomMeal(menuName, ingredients, seasonings, servings) || {};
+  var combinedIngredients = ingredients + (seasonings ? " | เครื่องปรุง: " + seasonings : "");
+  var numberOrZero = function(value) {
+    var parsed = Number(value);
+    return isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+
+  logFood(
+    lineUserId,
+    mealType,
+    menuName,
+    numberOrZero(estimate.calories),
+    numberOrZero(estimate.protein),
+    numberOrZero(estimate.carbs),
+    numberOrZero(estimate.fat),
+    "",
+    numberOrZero(estimate.sugar),
+    numberOrZero(estimate.sodium),
+    numberOrZero(estimate.cholesterol),
+    combinedIngredients,
+    numberOrZero(estimate.phosphorus),
+    numberOrZero(estimate.potassium)
+  );
   return getDailySummary(lineUserId);
 }
 

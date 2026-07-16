@@ -141,10 +141,12 @@ function sendFlexFoodLog(lineUserId, foodData, summary) {
                     "• โปรตีน: " + (foodData.protein || 0) + "g\n" +
                     "• คาร์โบไฮเดรต: " + (foodData.carbs || 0) + "g\n" +
                     "• ไขมัน: " + (foodData.fat || 0) + "g\n\n" +
-                    "🧂 สารอาหารรอง (แนะนำ):\n" +
+                    "🧂 สารอาหารรอง (แนะนำ/ควบคุม):\n" +
                     "• น้ำตาล: " + (foodData.sugar || 0) + "g\n" +
                     "• โซเดียม: " + (foodData.sodium || 0) + "mg\n" +
-                    "• คอเลสเตอรอล: " + (foodData.cholesterol || 0) + "mg\n\n" +
+                    "• คอเลสเตอรอล: " + (foodData.cholesterol || 0) + "mg\n" +
+                    "• ฟอสฟอรัส: " + (foodData.phosphorus || 0) + "mg\n" +
+                    "• โพแทสเซียม: " + (foodData.potassium || 0) + "mg\n\n" +
                     "🌾 ส่วนประกอบหลัก:\n" + (foodData.ingredients || "ไม่ระบุ") + "\n\n" +
                     "📊 สรุปแคลอรีวันนี้:\n" +
                     "• ทานไปแล้ว: " + summary.nutrition.net + " / " + summary.nutrition.target + " kcal\n" +
@@ -222,10 +224,47 @@ function sendFlexExerciseLog(lineUserId, exerciseData, summary) {
                     "• แคลอรีสุทธิ (Net): " + summary.nutrition.net + " / " + summary.nutrition.target + " kcal\n\n" +
                     "🔗 ดูแดชบอร์ดสรุปผล:\n" + liffUrl;
 
-  pushMessage(lineUserId, {
-    type: "text",
-    text: messageText
-  });
+  var messages = [
+    {
+      type: "text",
+      text: messageText
+    }
+  ];
+
+  // Try to find matching exercise in the dataset to send dynamic animation/image
+  if (exerciseData.matched_english_name) {
+    try {
+      var url = "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/data/exercises.json";
+      var response = UrlFetchApp.fetch(url);
+      var dataset = JSON.parse(response.getContentText());
+      var query = exerciseData.matched_english_name.toLowerCase().trim();
+      
+      var matchedEx = null;
+      for (var i = 0; i < dataset.length; i++) {
+        if (dataset[i].name.toLowerCase() === query || 
+            dataset[i].name.toLowerCase().indexOf(query) !== -1) {
+          matchedEx = dataset[i];
+          break;
+        }
+      }
+      
+      if (matchedEx) {
+        var cdnBase = "https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/";
+        var gifUrl = cdnBase + matchedEx.gif_url;
+        var imageUrl = cdnBase + matchedEx.image;
+        
+        messages.push({
+          type: "image",
+          originalContentUrl: gifUrl,
+          previewImageUrl: imageUrl
+        });
+      }
+    } catch (e) {
+      Logger.log("Error fetching matching exercise image for bot message: " + e.message);
+    }
+  }
+
+  pushMessage(lineUserId, messages);
 }
 
 function translateMeal(meal) {
@@ -252,9 +291,16 @@ function sendFlexBloodTestLog(lineUserId, bloodData) {
     "triglycerides=" + (bloodData.triglycerides || 0),
     "hdl=" + (bloodData.hdl || 0),
     "ldl=" + (bloodData.ldl || 0),
-    "uric_acid=" + (bloodData.uric_acid || bloodData.uric_acid || 0),
+    "uric_acid=" + (bloodData.uric_acid || 0),
     "bun=" + (bloodData.bun || 0),
-    "creatinine=" + (bloodData.creatinine || 0)
+    "creatinine=" + (bloodData.creatinine || 0),
+    "test_date=" + encodeURIComponent(bloodData.test_date || ""),
+    "hba1c=" + (bloodData.hba1c || 0),
+    "egfr=" + (bloodData.egfr || 0),
+    "potassium=" + (bloodData.potassium || 0),
+    "phosphorus=" + (bloodData.phosphorus || 0),
+    "ast=" + (bloodData.ast || 0),
+    "alt=" + (bloodData.alt || 0)
   ];
   
   var confirmUrl = liffUrl + (liffUrl.indexOf("?") === -1 ? "?" : "&") + params.join("&");
