@@ -32,32 +32,43 @@ function callGeminiAPI(payload) {
     throw new Error("Gemini API Key is missing. Set GEMINI_API_KEY in script properties.");
   }
   
-  // Using gemini-2.5-flash as the default fast and multimodal model
-  var url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
+  var models = ["gemini-2.0-flash", "gemini-1.5-flash"];
+  var lastError = null;
   
-  var options = {
-    method: "post",
-    contentType: "application/json",
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  };
-  
-  var response = UrlFetchApp.fetch(url, options);
-  var responseCode = response.getResponseCode();
-  var responseText = response.getContentText();
-  
-  if (responseCode !== 200) {
-    Logger.log("Gemini API Error: Status Code " + responseCode + ", Response: " + responseText);
-    throw new Error("Gemini API Request failed with code " + responseCode);
+  for (var i = 0; i < models.length; i++) {
+    var modelName = models[i];
+    var url = "https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent?key=" + apiKey;
+    
+    var options = {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    };
+    
+    try {
+      var response = UrlFetchApp.fetch(url, options);
+      var responseCode = response.getResponseCode();
+      var responseText = response.getContentText();
+      
+      if (responseCode === 200) {
+        var result = JSON.parse(responseText);
+        if (result.candidates && result.candidates.length > 0 && 
+            result.candidates[0].content && result.candidates[0].content.parts &&
+            result.candidates[0].content.parts.length > 0) {
+          return result.candidates[0].content.parts[0].text;
+        }
+      } else {
+        Logger.log("Gemini API Error with " + modelName + " (Status " + responseCode + "): " + responseText);
+        lastError = new Error("Gemini API (" + modelName + ") failed with code " + responseCode + ": " + responseText);
+      }
+    } catch (fetchErr) {
+      Logger.log("Fetch error for " + modelName + ": " + fetchErr.message);
+      lastError = fetchErr;
+    }
   }
   
-  var result = JSON.parse(responseText);
-  try {
-    return result.candidates[0].content.parts[0].text;
-  } catch (e) {
-    Logger.log("Error extracting text from Gemini response: " + e.message + ". Raw Response: " + responseText);
-    throw new Error("Unexpected response structure from Gemini API. Error: " + e.message + ". Raw Response: " + responseText);
-  }
+  throw lastError || new Error("All Gemini API model attempts failed.");
 }
 
 /**
@@ -116,14 +127,39 @@ function analyzeUserInput(text) {
 }
 
 /**
- * Step 2: Analyzes image (base64) and classifies/extracts details (food or blood test report)
+ * Step 2: Analyzes image (base64) and classifies/extracts details
+ * Supports: food, blood test report, medical appointment slip/app screenshot (e.g. หมอพร้อม), exercise
  */
 function parseFoodImage(base64Image, mimeType) {
-  var systemInstruction = "You are an AI health assistant. First, analyze the uploaded image and determine if it is a food/dish image OR a medical blood test report/document.\n" +
+  var systemInstruction = "You are an intelligent multimodal AI health assistant specializing in Thai healthcare, nutrition, and fitness.\n" +
+                          "Carefully inspect the uploaded image and classify it into one of four categories:\n" +
+                          "1. \"medical_appointment\": A doctor appointment card, hospital appointment slip, or a digital screenshot/notification card from medical apps such as 'หมอพร้อม' (Mor Prom / หมอพร้อม UPGRADE), hospital LINE cards, hospital appointment apps. Note: Both physical paper documents AND smartphone app screenshots are valid. Recognize Thai Buddhist Era years (e.g. 2569 = 2026).\n" +
+                          "2. \"blood_test\": A medical blood test report, lab results slip, or clinical chemistry document.\n" +
+                          "3. \"food\": A photo of food, meal, beverage, dessert, snack, or dish.\n" +
+                          "4. \"exercise\": An image of exercise activity, workout, smartwatch fitness tracker summary, gym machine screen, or treadmill display.\n" +
+                          "5. \"unknown\": If the image does not belong to any health category above.\n\n" +
                           "Return ONLY a valid JSON object matching this schema:\n" +
                           "{\n" +
-                          "  \"image_type\": \"food\" | \"blood_test\",\n" +
-                          "  // Populate these if image_type is \"food\":\n" +
+                          "  \"image_type\": \"medical_appointment\" | \"blood_test\" | \"food\" | \"exercise\" | \"unknown\",\n" +
+                          "  // If \"medical_appointment\":\n" +
+                          "  \"patient_name\": string (e.g. 'คุณฤทธิรงค์ วงษ์สุวรรณ', omit 'ขอแจ้งให้' prefix, or '' if not found),\n" +
+                          "  \"hospital_name\": string (e.g. 'รพ.น่าน' or clinic name),\n" +
+                          "  \"appointment_date\": string (date as shown in Thai, e.g. '17 กันยายน 2569'),\n" +
+                          "  \"appointment_time\": string (time as shown, e.g. '08:30 น.'),\n" +
+                          "  \"department\": string (clinic/location/service point, e.g. 'จุดซักประวัติโรคไต'),\n" +
+                          "  \"queue_number\": string (e.g. '-' or queue number),\n" +
+                          "  \"note\": string (instructions/remarks, e.g. 'นัดติดตามอาการ \"งดน้ำงดอาหารหลัง 2 ทุ่ม\", นำบัตรประชาชนมาด้วยทุกครั้ง'),\n" +
+                          "  \"created_at\": string (issue/sent timestamp, e.g. '2026-09-17 06:05 น.'),\n" +
+                          "  // If \"blood_test\":\n" +
+                          "  \"sugar\": number (FBS, Fasting Blood Sugar in mg/dL),\n" +
+                          "  \"cholesterol\": number (Total Cholesterol in mg/dL),\n" +
+                          "  \"triglycerides\": number (Triglycerides in mg/dL),\n" +
+                          "  \"hdl\": number (HDL in mg/dL),\n" +
+                          "  \"ldl\": number (LDL in mg/dL),\n" +
+                          "  \"uric_acid\": number (Uric Acid in mg/dL),\n" +
+                          "  \"bun\": number (BUN in mg/dL),\n" +
+                          "  \"creatinine\": number (Creatinine in mg/dL),\n" +
+                          "  // If \"food\":\n" +
                           "  \"food_name\": string (in Thai, e.g. 'ข้าวผัดกะเพราไข่ดาว'),\n" +
                           "  \"calories\": number (kcal),\n" +
                           "  \"protein\": number (g),\n" +
@@ -134,17 +170,15 @@ function parseFoodImage(base64Image, mimeType) {
                           "  \"cholesterol\": number (mg),\n" +
                           "  \"ingredients\": string (comma-separated list of raw ingredients in Thai),\n" +
                           "  \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack'),\n" +
-                          "  // Populate these if image_type is \"blood_test\" (extract numeric values from document):\n" +
-                          "  \"sugar\": number (FBS, Fasting Blood Sugar in mg/dL),\n" +
-                          "  \"cholesterol\": number (Total Cholesterol in mg/dL),\n" +
-                          "  \"triglycerides\": number (Triglycerides in mg/dL),\n" +
-                          "  \"hdl\": number (HDL in mg/dL),\n" +
-                          "  \"ldl\": number (LDL in mg/dL),\n" +
-                          "  \"uric_acid\": number (Uric Acid in mg/dL),\n" +
-                          "  \"bun\": number (BUN in mg/dL),\n" +
-                          "  \"creatinine\": number (Creatinine in mg/dL)\n" +
+                          "  // If \"exercise\":\n" +
+                          "  \"exercise_name\": string (in Thai, e.g. 'วิ่งบนลู่'),\n" +
+                          "  \"calories\": number (estimated or shown kcal burned),\n" +
+                          "  \"duration\": number (minutes),\n" +
+                          "  \"reps\": number (reps if strength workout, otherwise 0),\n" +
+                          "  // If \"unknown\":\n" +
+                          "  \"reason\": string (brief explanation in Thai)\n" +
                           "}\n" +
-                          "Do not include markdown wrappers. Return ONLY raw JSON.";
+                          "Do not include markdown wrappers (```json). Return ONLY raw JSON.";
 
   var payload = {
     contents: [{
@@ -156,7 +190,7 @@ function parseFoodImage(base64Image, mimeType) {
           }
         },
         {
-          text: "Identify this image. If it is food, estimate its name, calories, macros, micros, and ingredients. If it is a blood test report, extract the key laboratory metrics. Return JSON."
+          text: "Analyze this image carefully. Is it an appointment slip/Mor Prom card, blood test report, food, or exercise? Extract all relevant fields according to the schema. Return valid JSON."
         }
       ]
     }],
@@ -166,10 +200,7 @@ function parseFoodImage(base64Image, mimeType) {
       }]
     },
     generationConfig: {
-      responseMimeType: "application/json",
-      thinkingConfig: {
-        thinkingBudget: 0
-      }
+      responseMimeType: "application/json"
     }
   };
   
@@ -179,19 +210,9 @@ function parseFoodImage(base64Image, mimeType) {
     return JSON.parse(cleanedJson);
   } catch (e) {
     Logger.log("Error analyzing image: " + e.message);
-    // Safe default fallback
     return {
-      image_type: "food",
-      food_name: "ภาพที่ส่งมาไม่สามารถวิเคราะห์ได้",
-      calories: 0,
-      protein: 0,
-      carbs: 0,
-      fat: 0,
-      sugar: 0,
-      sodium: 0,
-      cholesterol: 0,
-      ingredients: "",
-      meal_type: "snack"
+      image_type: "unknown",
+      reason: "ไม่สามารถประมวลผลรูปภาพได้: " + e.message
     };
   }
 }

@@ -120,41 +120,232 @@ function buildFlexProgressBar(percentage, activeColor) {
 }
 
 /**
- * Formats Plain Text Message for Food Log
+ * Formats and sends a rich LINE Flex Message for Food Log
  */
 function sendFlexFoodLog(lineUserId, foodData, summary) {
   var liffUrl = getLiffUrl(lineUserId);
   var mealName = translateMeal(foodData.meal_type || "snack");
   
   var remainingText = "";
-  if (summary.nutrition.remaining >= 0) {
+  var isOver = summary.nutrition.remaining < 0;
+  if (!isOver) {
     remainingText = "ทานได้อีก " + summary.nutrition.remaining + " kcal";
   } else {
-    remainingText = "เกินเป้าหมายไป " + Math.abs(summary.nutrition.remaining) + " kcal ⚠️";
+    remainingText = "เกินเป้าหมาย " + Math.abs(summary.nutrition.remaining) + " kcal ⚠️";
   }
   
-  var messageText = "🍽️ บันทึกอาหารสำเร็จ!\n\n" +
-                    "• เมนู: " + foodData.food_name + "\n" +
-                    "• พลังงาน: +" + foodData.calories + " kcal\n" +
-                    "• มื้ออาหาร: " + mealName + "\n\n" +
-                    "🧪 สารอาหารหลัก:\n" +
-                    "• โปรตีน: " + (foodData.protein || 0) + "g\n" +
-                    "• คาร์โบไฮเดรต: " + (foodData.carbs || 0) + "g\n" +
-                    "• ไขมัน: " + (foodData.fat || 0) + "g\n\n" +
-                    "🧂 สารอาหารรอง (แนะนำ):\n" +
-                    "• น้ำตาล: " + (foodData.sugar || 0) + "g\n" +
-                    "• โซเดียม: " + (foodData.sodium || 0) + "mg\n" +
-                    "• คอเลสเตอรอล: " + (foodData.cholesterol || 0) + "mg\n\n" +
-                    "🌾 ส่วนประกอบหลัก:\n" + (foodData.ingredients || "ไม่ระบุ") + "\n\n" +
-                    "📊 สรุปแคลอรีวันนี้:\n" +
-                    "• ทานไปแล้ว: " + summary.nutrition.net + " / " + summary.nutrition.target + " kcal\n" +
-                    "• สถานะ: " + remainingText + "\n\n" +
-                    "🔗 ดูแดชบอร์ดสรุปผล:\n" + liffUrl;
-                    
-  pushMessage(lineUserId, {
-    type: "text",
-    text: messageText
-  });
+  var calPercent = Math.round((summary.nutrition.net / (summary.nutrition.target || 2000)) * 100);
+  var progressColor = isOver ? "#EF4444" : "#14B8A6";
+  
+  var flexMessage = {
+    type: "flex",
+    altText: "🍽️ บันทึกอาหาร: " + foodData.food_name + " (+" + foodData.calories + " kcal)",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "horizontal",
+        paddingBottom: "none",
+        contents: [
+          {
+            type: "box",
+            layout: "vertical",
+            flex: 1,
+            contents: [
+              {
+                type: "text",
+                text: "🍽️ บันทึกอาหารสำเร็จ!",
+                weight: "bold",
+                size: "sm",
+                color: "#0F766E"
+              }
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#CCFBF1",
+            cornerRadius: "md",
+            paddingTop: "2px",
+            paddingBottom: "2px",
+            paddingStart: "8px",
+            paddingEnd: "8px",
+            contents: [
+              {
+                type: "text",
+                text: mealName,
+                size: "xxs",
+                color: "#0F766E",
+                weight: "bold"
+              }
+            ]
+          }
+        ]
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "md",
+        contents: [
+          {
+            type: "box",
+            layout: "horizontal",
+            justifyContent: "space-between",
+            alignItems: "center",
+            contents: [
+              {
+                type: "text",
+                text: foodData.food_name || "เมนูอาหาร",
+                weight: "bold",
+                size: "lg",
+                color: "#1E293B",
+                wrap: true,
+                flex: 3
+              },
+              {
+                type: "text",
+                text: "+" + foodData.calories + " kcal",
+                weight: "bold",
+                size: "md",
+                color: "#F97316",
+                align: "end",
+                flex: 2
+              }
+            ]
+          },
+          {
+            type: "text",
+            text: "🌾 ส่วนประกอบ: " + (foodData.ingredients || "ไม่ระบุ"),
+            size: "xs",
+            color: "#64748B",
+            wrap: true
+          },
+          {
+            type: "separator",
+            color: "#F1F5F9"
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            spacing: "sm",
+            contents: [
+              {
+                type: "box",
+                layout: "vertical",
+                backgroundColor: "#EFF6FF",
+                cornerRadius: "md",
+                paddingAll: "8px",
+                alignItems: "center",
+                flex: 1,
+                contents: [
+                  { type: "text", text: "โปรตีน", size: "xxs", color: "#3B82F6", weight: "bold" },
+                  { type: "text", text: (foodData.protein || 0) + "g", size: "sm", color: "#1E293B", weight: "bold" }
+                ]
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                backgroundColor: "#FEF3C7",
+                cornerRadius: "md",
+                paddingAll: "8px",
+                alignItems: "center",
+                flex: 1,
+                contents: [
+                  { type: "text", text: "คาร์บ", size: "xxs", color: "#D97706", weight: "bold" },
+                  { type: "text", text: (foodData.carbs || 0) + "g", size: "sm", color: "#1E293B", weight: "bold" }
+                ]
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                backgroundColor: "#FEE2E2",
+                cornerRadius: "md",
+                paddingAll: "8px",
+                alignItems: "center",
+                flex: 1,
+                contents: [
+                  { type: "text", text: "ไขมัน", size: "xxs", color: "#EF4444", weight: "bold" },
+                  { type: "text", text: (foodData.fat || 0) + "g", size: "sm", color: "#1E293B", weight: "bold" }
+                ]
+              }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            justifyContent: "space-between",
+            contents: [
+              { type: "text", text: "น้ำตาล: " + (foodData.sugar || 0) + "g", size: "xxs", color: "#64748B" },
+              { type: "text", text: "โซเดียม: " + (foodData.sodium || 0) + "mg", size: "xxs", color: "#64748B" },
+              { type: "text", text: "คอเลสเตอรอล: " + (foodData.cholesterol || 0) + "mg", size: "xxs", color: "#64748B" }
+            ]
+          },
+          {
+            type: "separator",
+            color: "#F1F5F9"
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            spacing: "xs",
+            contents: [
+              {
+                type: "box",
+                layout: "horizontal",
+                justifyContent: "space-between",
+                contents: [
+                  { type: "text", text: "📊 แคลอรีรวมวันนี้", size: "xs", color: "#64748B" },
+                  { type: "text", text: summary.nutrition.net + " / " + summary.nutrition.target + " kcal", size: "xs", weight: "bold", color: "#1E293B" }
+                ]
+              },
+              buildFlexProgressBar(calPercent, progressColor),
+              {
+                type: "text",
+                text: remainingText,
+                size: "xxs",
+                color: progressColor,
+                align: "end",
+                weight: "bold"
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingTop: "none",
+        contents: [
+          {
+            type: "button",
+            style: "link",
+            height: "sm",
+            color: "#14B8A6",
+            action: {
+              type: "uri",
+              label: "🔗 ดูแดชบอร์ดสุขภาพ",
+              uri: liffUrl
+            }
+          }
+        ]
+      }
+    }
+  };
+
+  try {
+    pushMessage(lineUserId, flexMessage);
+  } catch (err) {
+    Logger.log("Failed to push Food Flex Message, falling back to text: " + err.message);
+    // Fallback to text
+    var messageText = "🍽️ บันทึกอาหารสำเร็จ!\n\n" +
+                      "• เมนู: " + foodData.food_name + "\n" +
+                      "• พลังงาน: +" + foodData.calories + " kcal (" + mealName + ")\n" +
+                      "• สารอาหาร: P " + (foodData.protein || 0) + "g | C " + (foodData.carbs || 0) + "g | F " + (foodData.fat || 0) + "g\n" +
+                      "• แคลอรีวันนี้: " + summary.nutrition.net + " / " + summary.nutrition.target + " kcal (" + remainingText + ")\n\n" +
+                      "🔗 แดชบอร์ด: " + liffUrl;
+    pushMessage(lineUserId, { type: "text", text: messageText });
+  }
 }
 
 /**
@@ -276,40 +467,355 @@ function translateMeal(meal) {
 }
 
 /**
- * Sends a Flex Message for Blood Test scanning results
+ * Sends a rich LINE Flex Message for Medical Appointment confirmation with Approve/Cancel buttons
  */
-function sendFlexBloodTestLog(lineUserId, bloodData) {
+function sendFlexAppointmentLog(lineUserId, appointmentData, token) {
+  var patientName = appointmentData.patient_name || "";
+  var hospitalName = appointmentData.hospital_name || "โรงพยาบาล";
+  var greeting = "ขอแจ้งให้" + (patientName ? patientName : "คุณ") + "\nทราบคุณมีนัดที่ " + hospitalName + "\nขอให้มาตามนัดด้วยนะคะ";
+  var createdAt = appointmentData.created_at || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd HH:mm น.");
+
+  var flexMessage = {
+    type: "flex",
+    altText: "🩺 ใบนัดหมายแพทย์: " + hospitalName + " (" + (appointmentData.appointment_date || "") + ")",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        alignItems: "center",
+        paddingBottom: "sm",
+        contents: [
+          {
+            type: "box",
+            layout: "horizontal",
+            alignItems: "center",
+            spacing: "xs",
+            contents: [
+              {
+                type: "text",
+                text: "🩺 หมอพร้อม",
+                weight: "bold",
+                size: "lg",
+                color: "#00875A"
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                backgroundColor: "#DCFCE7",
+                cornerRadius: "sm",
+                paddingStart: "4px",
+                paddingEnd: "4px",
+                contents: [
+                  {
+                    type: "text",
+                    text: "UPGRADE",
+                    size: "xxs",
+                    color: "#00875A",
+                    weight: "bold"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            type: "text",
+            text: "แจ้งเตือนนัดหมาย ถึงวันที่นัด",
+            weight: "bold",
+            size: "md",
+            color: "#1E293B",
+            margin: "md",
+            align: "center"
+          },
+          {
+            type: "text",
+            text: greeting,
+            size: "sm",
+            color: "#334155",
+            align: "center",
+            wrap: true,
+            margin: "sm"
+          }
+        ]
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          {
+            type: "separator",
+            color: "#E2E8F0"
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            margin: "md",
+            contents: [
+              { type: "text", text: "วันที่ :", size: "sm", color: "#64748B", flex: 2 },
+              { type: "text", text: appointmentData.appointment_date || "-", size: "sm", color: "#0F172A", weight: "bold", flex: 5 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "เวลา :", size: "sm", color: "#64748B", flex: 2 },
+              { type: "text", text: appointmentData.appointment_time || "-", size: "sm", color: "#0F172A", weight: "bold", flex: 5 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "ลำดับที่ :", size: "sm", color: "#64748B", flex: 2 },
+              { type: "text", text: appointmentData.queue_number || "-", size: "sm", color: "#0F172A", flex: 5 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            margin: "md",
+            spacing: "xs",
+            contents: [
+              { type: "text", text: "กรุณาเข้ารับบริการที่ :", size: "xs", color: "#64748B" },
+              { type: "text", text: appointmentData.department || "-", size: "sm", color: "#0F172A", weight: "bold", wrap: true }
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            margin: "sm",
+            spacing: "xs",
+            contents: [
+              { type: "text", text: "หมายเหตุ :", size: "xs", color: "#64748B" },
+              { type: "text", text: appointmentData.note || "ไม่มี", size: "xs", color: "#475569", wrap: true }
+            ]
+          },
+          {
+            type: "separator",
+            color: "#E2E8F0",
+            margin: "md"
+          },
+          {
+            type: "text",
+            text: "วันที่ : " + createdAt,
+            size: "xxs",
+            color: "#94A3B8",
+            align: "center",
+            margin: "sm"
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          {
+            type: "button",
+            style: "primary",
+            color: "#00B900",
+            height: "sm",
+            action: {
+              type: "postback",
+              label: "✅ ยืนยันบันทึกนัดหมาย",
+              data: "action=approve_appointment&token=" + token,
+              displayText: "✅ ยืนยันบันทึกนัดหมาย"
+            }
+          },
+          {
+            type: "button",
+            style: "secondary",
+            height: "sm",
+            color: "#EF4444",
+            action: {
+              type: "postback",
+              label: "❌ ยกเลิก",
+              data: "action=cancel_appointment&token=" + token,
+              displayText: "❌ ยกเลิก"
+            }
+          }
+        ]
+      }
+    }
+  };
+
+  try {
+    pushMessage(lineUserId, flexMessage);
+  } catch (err) {
+    Logger.log("Error pushing Appointment Flex Message: " + err.message);
+    var textFallback = "🩺 พบใบนัดหมายแพทย์:\n\n" +
+                       "• โรงพยาบาล: " + hospitalName + "\n" +
+                       "• วันที่: " + (appointmentData.appointment_date || "-") + "\n" +
+                       "• เวลา: " + (appointmentData.appointment_time || "-") + "\n" +
+                       "• แผนก: " + (appointmentData.department || "-") + "\n" +
+                       "• หมายเหตุ: " + (appointmentData.note || "-") + "\n\n" +
+                       "พิมพ์ 'ยืนยัน' หรือกดปุ่มด้านล่างเพื่อบันทึก";
+    pushMessage(lineUserId, { type: "text", text: textFallback });
+  }
+}
+
+/**
+ * Sends a rich LINE Flex Message for Blood Test scanning results with Approve/Cancel buttons
+ */
+function sendFlexBloodTestLog(lineUserId, bloodData, token) {
   var liffUrl = getLiffUrl(lineUserId);
   
-  // Construct the URL with query params so LIFF can pick it up and open the confirmation modal
-  var params = [
-    "action=confirm_blood_test",
-    "sugar=" + (bloodData.sugar || 0),
-    "cholesterol=" + (bloodData.cholesterol || 0),
-    "triglycerides=" + (bloodData.triglycerides || 0),
-    "hdl=" + (bloodData.hdl || 0),
-    "ldl=" + (bloodData.ldl || 0),
-    "uric_acid=" + (bloodData.uric_acid || 0),
-    "bun=" + (bloodData.bun || 0),
-    "creatinine=" + (bloodData.creatinine || 0)
-  ];
-  
-  var confirmUrl = liffUrl + (liffUrl.indexOf("?") === -1 ? "?" : "&") + params.join("&");
-  
-  var messageText = "🩸 สแกนผลตรวจเลือดสำเร็จ!\n\n" +
-                    "ตรวจพบค่าเคมีแพทย์เบื้องต้น:\n" +
-                    "• ค่าน้ำตาล (FBS): " + (bloodData.sugar || 0) + " mg/dL\n" +
-                    "• คอเลสเตอรอลรวม (TC): " + (bloodData.cholesterol || 0) + " mg/dL\n" +
-                    "• ไตรกลีเซอไรด์ (TG): " + (bloodData.triglycerides || 0) + " mg/dL\n" +
-                    "• ไขมันดี (HDL): " + (bloodData.hdl || 0) + " mg/dL\n" +
-                    "• ไขมันเลว (LDL): " + (bloodData.ldl || 0) + " mg/dL\n" +
-                    "• กรดยูริก (Uric Acid): " + (bloodData.uric_acid || 0) + " mg/dL\n" +
-                    "• BUN (การทำงานของไต): " + (bloodData.bun || 0) + " mg/dL\n" +
-                    "• Creatinine: " + (bloodData.creatinine || 0) + " mg/dL\n\n" +
-                    "โปรดคลิกลิงก์ด้านล่างเพื่อตรวจสอบความถูกต้องและกดยืนยันบันทึกข้อมูลสุขภาพของคุณ:\n" + confirmUrl;
+  var flexMessage = {
+    type: "flex",
+    altText: "🩸 ผลการตรวจเลือด (Lab Report)",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        contents: [
+          {
+            type: "text",
+            text: "🩸 ผลการตรวจเลือดทางห้องปฏิบัติการ",
+            weight: "bold",
+            size: "sm",
+            color: "#DC2626"
+          },
+          {
+            type: "text",
+            text: "Laboratory Chemistry Report",
+            size: "xxs",
+            color: "#94A3B8"
+          }
+        ]
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          {
+            type: "text",
+            text: "ตรวจพบค่าเคมีในเลือด กรุณากดยืนยันเพื่อบันทึกข้อมูล:",
+            size: "xs",
+            color: "#475569",
+            wrap: true
+          },
+          {
+            type: "separator",
+            color: "#F1F5F9"
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• น้ำตาลในเลือด (FBS):", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.sugar || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• คอเลสเตอรอลรวม (TC):", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.cholesterol || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• ไตรกลีเซอไรด์ (TG):", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.triglycerides || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• ไขมันดี (HDL):", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.hdl || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• ไขมันเลว (LDL):", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.ldl || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• กรดยูริก (Uric Acid):", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.uric_acid || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• ค่าไต BUN:", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.bun || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "• ค่าไต Creatinine:", size: "xs", color: "#64748B", flex: 4 },
+              { type: "text", text: (bloodData.creatinine || 0) + " mg/dL", size: "xs", weight: "bold", color: "#1E293B", align: "end", flex: 3 }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          {
+            type: "button",
+            style: "primary",
+            color: "#00B900",
+            height: "sm",
+            action: {
+              type: "postback",
+              label: "✅ ยืนยันบันทึกผลเลือด",
+              data: "action=approve_blood_test&token=" + token,
+              displayText: "✅ ยืนยันบันทึกผลเลือด"
+            }
+          },
+          {
+            type: "button",
+            style: "secondary",
+            height: "sm",
+            color: "#EF4444",
+            action: {
+              type: "postback",
+              label: "❌ ยกเลิก",
+              data: "action=cancel_blood_test&token=" + token,
+              displayText: "❌ ยกเลิก"
+            }
+          }
+        ]
+      }
+    }
+  };
 
-  pushMessage(lineUserId, {
-    type: "text",
-    text: messageText
-  });
+  try {
+    pushMessage(lineUserId, flexMessage);
+  } catch (err) {
+    Logger.log("Error pushing Blood Test Flex Message: " + err.message);
+    var messageText = "🩸 สแกนผลตรวจเลือดสำเร็จ!\n\n" +
+                      "• FBS: " + (bloodData.sugar || 0) + " mg/dL\n" +
+                      "• Cholesterol: " + (bloodData.cholesterol || 0) + " mg/dL\n" +
+                      "• Triglycerides: " + (bloodData.triglycerides || 0) + " mg/dL\n" +
+                      "• HDL: " + (bloodData.hdl || 0) + " mg/dL | LDL: " + (bloodData.ldl || 0) + " mg/dL\n" +
+                      "• Uric Acid: " + (bloodData.uric_acid || 0) + " mg/dL\n" +
+                      "• BUN: " + (bloodData.bun || 0) + " | Cr: " + (bloodData.creatinine || 0) + " mg/dL";
+    pushMessage(lineUserId, { type: "text", text: messageText });
+  }
 }
+

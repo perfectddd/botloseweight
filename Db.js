@@ -61,6 +61,11 @@ function initializeDatabase() {
     "BloodTests": [
       "timestamp", "line_user_id", "sugar", "cholesterol", "triglycerides", 
       "hdl", "ldl", "uric_acid", "bun", "creatinine"
+    ],
+    "Appointments": [
+      "timestamp", "line_user_id", "patient_name", "hospital_name",
+      "appointment_date", "appointment_time", "department", "queue_number",
+      "note", "created_at_str", "status"
     ]
   };
   
@@ -158,6 +163,18 @@ function updateDatabaseSchema() {
           delete _sheetDataCache["Users"];
         }
       }
+    // Ensure Appointments sheet exists
+    var appointmentsSheet = ss.getSheetByName("Appointments");
+    if (!appointmentsSheet) {
+      appointmentsSheet = ss.insertSheet("Appointments");
+      var aptHeaders = [
+        "timestamp", "line_user_id", "patient_name", "hospital_name",
+        "appointment_date", "appointment_time", "department", "queue_number",
+        "note", "created_at_str", "status"
+      ];
+      appointmentsSheet.appendRow(aptHeaders);
+      appointmentsSheet.getRange(1, 1, 1, aptHeaders.length).setFontWeight("bold");
+      appointmentsSheet.setFrozenRows(1);
     }
   } catch (err) {
     Logger.log("Failed to update database schema: " + err.message);
@@ -1012,4 +1029,84 @@ function saveRoutinesBatch(lineUserId, routinesList) {
   }
   delete _sheetDataCache["WorkoutRoutines"];
   return true;
+}
+
+/**
+ * Logs a medical appointment entry
+ */
+function logAppointment(lineUserId, data) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    var ss = getSpreadsheet();
+    var sheet = ss.getSheetByName("Appointments");
+    if (!sheet) {
+      initializeDatabase();
+      sheet = ss.getSheetByName("Appointments");
+    }
+    
+    var record = {
+      "timestamp": new Date(),
+      "line_user_id": lineUserId,
+      "patient_name": data.patient_name || "",
+      "hospital_name": data.hospital_name || "",
+      "appointment_date": data.appointment_date || "",
+      "appointment_time": data.appointment_time || "",
+      "department": data.department || "",
+      "queue_number": data.queue_number || "-",
+      "note": data.note || "",
+      "created_at_str": data.created_at || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd HH:mm น."),
+      "status": data.status || "confirmed"
+    };
+    
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var dataRow = new Array(headers.length).fill("");
+    for (var i = 0; i < headers.length; i++) {
+      var h = headers[i];
+      if (record.hasOwnProperty(h)) {
+        dataRow[i] = record[h];
+      }
+    }
+    
+    sheet.appendRow(dataRow);
+    delete _sheetDataCache["Appointments"];
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Gets all appointments for a user
+ */
+function getAppointments(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var logs = getSheetDataAsJson("Appointments");
+  var userAppointments = [];
+  for (var i = 0; i < logs.length; i++) {
+    if (sanitizeUserId(logs[i].line_user_id) === lineUserId) {
+      userAppointments.push({
+        id: logs[i]._rowIndex,
+        patientName: logs[i].patient_name,
+        hospitalName: logs[i].hospital_name,
+        appointmentDate: logs[i].appointment_date,
+        appointmentTime: logs[i].appointment_time,
+        department: logs[i].department,
+        queueNumber: logs[i].queue_number,
+        note: logs[i].note,
+        createdAtStr: logs[i].created_at_str,
+        status: logs[i].status
+      });
+    }
+  }
+  return userAppointments;
+}
+
+/**
+ * Deletes an appointment by row index
+ */
+function deleteAppointment(lineUserId, rowIndex) {
+  lineUserId = sanitizeUserId(lineUserId);
+  return deleteLogEntry("Appointments", rowIndex, lineUserId);
 }

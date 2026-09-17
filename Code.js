@@ -107,7 +107,7 @@ function doPost(e) {
       var event = events[i];
       lineUserId = (event.source && event.source.userId) ? event.source.userId : "unknown";
       
-      // Handle only message events
+      // Handle message and postback events
       if (event.type === "message") {
         // Ensure user exists/is registered
         ensureUserRegistered(lineUserId);
@@ -125,6 +125,9 @@ function doPost(e) {
             text: "สวัสดีครับ! บอทรับเฉพาะข้อความตัวอักษรเพื่อบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย หรือส่งภาพถ่ายอาหารมาให้วิเคราะห์ได้เลยครับ 🍽️"
           });
         }
+      } else if (event.type === "postback") {
+        ensureUserRegistered(lineUserId);
+        handlePostbackEvent(lineUserId, event.postback ? event.postback.data : "");
       }
     }
   } catch (err) {
@@ -271,20 +274,45 @@ function handleTextMessage(lineUserId, text) {
 }
 
 /**
- * Downloads image from LINE, parses with Gemini AI, and logs it as food
+ * Downloads image from LINE, parses with Gemini AI, and routes appropriately
  */
 function handleImageMessage(lineUserId, messageId) {
   try {
     // 1. Download image content in Base64 from LINE API
     var imageData = getLineContentBase64(messageId);
     
-    // 2. Call Gemini Vision API to analyze image details (food or blood test)
+    // 2. Call Gemini Vision API to analyze image details
     var analysisResult = parseFoodImage(imageData.base64, imageData.mimeType);
     
-    if (analysisResult.image_type === "blood_test") {
-      // Send Flex Message for blood test verification/confirmation
-      sendFlexBloodTestLog(lineUserId, analysisResult);
-    } else {
+    if (analysisResult.image_type === "medical_appointment") {
+      // Generate temporary token and store in cache for 6 hours
+      var token = Utilities.getUuid().substring(0, 8);
+      CacheService.getScriptCache().put("pending_apt_" + token, JSON.stringify(analysisResult), 21600);
+      
+      // Send interactive Flex Message with Approve / Cancel buttons
+      sendFlexAppointmentLog(lineUserId, analysisResult, token);
+      
+    } else if (analysisResult.image_type === "blood_test") {
+      // Generate temporary token and store in cache for 6 hours
+      var token = Utilities.getUuid().substring(0, 8);
+      CacheService.getScriptCache().put("pending_bt_" + token, JSON.stringify(analysisResult), 21600);
+      
+      // Send interactive Flex Message with Approve / Cancel buttons
+      sendFlexBloodTestLog(lineUserId, analysisResult, token);
+      
+    } else if (analysisResult.image_type === "exercise") {
+      // Log exercise from image
+      var exData = {
+        name: analysisResult.exercise_name || "ออกกำลังกาย",
+        calories: analysisResult.calories || 150,
+        duration: analysisResult.duration || 0,
+        reps: analysisResult.reps || 0
+      };
+      logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "image");
+      var summary = getDailySummary(lineUserId);
+      sendFlexExerciseLog(lineUserId, exData, summary);
+      
+    } else if (analysisResult.image_type === "food") {
       // Log food item to Sheet
       var foodData = {
         meal_type: analysisResult.meal_type || "snack",
@@ -306,16 +334,28 @@ function handleImageMessage(lineUserId, messageId) {
         foodData.protein,
         foodData.carbs,
         foodData.fat,
-        "line_message_image_" + messageId, // Identifier of the image in logs
+        "line_message_image_" + messageId,
         foodData.sugar,
         foodData.sodium,
         foodData.cholesterol,
         foodData.ingredients
       );
       
-      // Send beautiful summary Flex Message
+      // Send rich summary Flex Message
       var summary = getDailySummary(lineUserId);
       sendFlexFoodLog(lineUserId, foodData, summary);
+      
+    } else {
+      // Unknown or non-health image
+      pushMessage(lineUserId, {
+        type: "text",
+        text: "📷 บอทยังไม่พบข้อมูลอาหาร การออกกำลังกาย ผลตรวจเลือด หรือใบนัดแพทย์ในภาพนี้ครับ\n\n" +
+              "💡 คำแนะนำ:\n" +
+              "• ใบนัดหมายแพทย์/หมอพร้อม: ถ่ายหรือสกรีนช็อตให้เห็นวัน เวลา หรือชื่อสถานพยาบาล\n" +
+              "• ผลตรวจเลือด: ถ่ายให้เห็นตัวเลขและค่าทางเคมีในใบรายงาน\n" +
+              "• เมนูอาหาร: ถ่ายจานอาหารให้ชัดเจน\n" +
+              "• หรือสามารถพิมพ์บอกบอทได้เลยครับ 🍽️"
+      });
     }
     
   } catch (e) {
@@ -324,6 +364,104 @@ function handleImageMessage(lineUserId, messageId) {
     pushMessage(lineUserId, {
       type: "text",
       text: "❌ ขออภัยด้วยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง หรือพิมพ์บันทึกเมนูด้วยข้อความแทนนะครับ"
+    });
+  }
+}
+
+/**
+ * Handles LINE postback events (Approve / Cancel directly from LINE chat)
+ */
+function handlePostbackEvent(lineUserId, postbackData) {
+  try {
+    if (!postbackData) return;
+    
+    // Parse query string parameters
+    var params = {};
+    var pairs = postbackData.split("&");
+    for (var i = 0; i < pairs.length; i++) {
+      var parts = pairs[i].split("=");
+      if (parts.length === 2) {
+        params[decodeURIComponent(parts[0])] = decodeURIComponent(parts[1]);
+      }
+    }
+    
+    var action = params.action;
+    var token = params.token;
+    
+    if (action === "approve_appointment") {
+      var cached = token ? CacheService.getScriptCache().get("pending_apt_" + token) : null;
+      if (!cached) {
+        pushMessage(lineUserId, {
+          type: "text",
+          text: "⚠️ ใบนัดหมายนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ (หากต้องการบันทึกใหม่โปรดส่งภาพอีกครั้งครับ)"
+        });
+        return;
+      }
+      
+      var aptData = JSON.parse(cached);
+      logAppointment(lineUserId, aptData);
+      CacheService.getScriptCache().remove("pending_apt_" + token);
+      
+      pushMessage(lineUserId, {
+        type: "text",
+        text: "✅ บันทึกข้อมูลใบนัดหมายแพทย์สำเร็จแล้วครับ!\n\n" +
+              "🏥 สถานพยาบาล: " + (aptData.hospital_name || "-") + "\n" +
+              "📅 วันที่นัด: " + (aptData.appointment_date || "-") + "\n" +
+              "⏰ เวลา: " + (aptData.appointment_time || "-") + "\n" +
+              "📍 แผนก/จุดตรวจ: " + (aptData.department || "-") + "\n" +
+              "📝 หมายเหตุ: " + (aptData.note || "ไม่มี") + "\n\n" +
+              "ระบบบันทึกข้อมูลเข้าสู่ฐานข้อมูลเรียบร้อยแล้ว ไม่ต้องเข้า LIFF เพิ่มเติมครับ 🩺"
+      });
+      
+    } else if (action === "cancel_appointment") {
+      if (token) {
+        CacheService.getScriptCache().remove("pending_apt_" + token);
+      }
+      pushMessage(lineUserId, {
+        type: "text",
+        text: "❌ ยกเลิกการบันทึกใบนัดหมายแพทย์เรียบร้อยแล้วครับ หากต้องการบันทึกใหม่สามารถส่งภาพเข้ามาได้ตลอดเวลาครับ"
+      });
+      
+    } else if (action === "approve_blood_test") {
+      var cached = token ? CacheService.getScriptCache().get("pending_bt_" + token) : null;
+      if (!cached) {
+        pushMessage(lineUserId, {
+          type: "text",
+          text: "⚠️ ผลตรวจเลือดนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ"
+        });
+        return;
+      }
+      
+      var btData = JSON.parse(cached);
+      logBloodTest(lineUserId, btData);
+      CacheService.getScriptCache().remove("pending_bt_" + token);
+      
+      pushMessage(lineUserId, {
+        type: "text",
+        text: "✅ บันทึกผลตรวจเลือดลงในระบบเรียบร้อยแล้วครับ!\n\n" +
+              "• FBS: " + (btData.sugar || 0) + " mg/dL\n" +
+              "• Total Cholesterol: " + (btData.cholesterol || 0) + " mg/dL\n" +
+              "• Triglycerides: " + (btData.triglycerides || 0) + " mg/dL\n" +
+              "• HDL: " + (btData.hdl || 0) + " mg/dL | LDL: " + (btData.ldl || 0) + " mg/dL\n\n" +
+              "ระบบบันทึกข้อมูลสำเร็จเรียบร้อย ท่านสามารถสอบถามคำแนะนำการดูแลสุขภาพและโภชนาการกับโค้ชบอทได้เลยครับ 🩸"
+      });
+      
+    } else if (action === "cancel_blood_test") {
+      if (token) {
+        CacheService.getScriptCache().remove("pending_bt_" + token);
+      }
+      pushMessage(lineUserId, {
+        type: "text",
+        text: "❌ ยกเลิกการบันทึกผลตรวจเลือดเรียบร้อยแล้วครับ"
+      });
+    }
+    
+  } catch (err) {
+    Logger.log("handlePostbackEvent Error: " + err.message);
+    logErrorToSheet("handlePostbackEvent", lineUserId, err, postbackData);
+    pushMessage(lineUserId, {
+      type: "text",
+      text: "❌ เกิดข้อผิดพลาดในการประมวลผลคำสั่ง: " + err.message
     });
   }
 }
@@ -673,4 +811,20 @@ function saveWorkoutRoutinesBatch(lineUserId, routinesList) {
   ensureUserRegistered(lineUserId);
   saveRoutinesBatch(lineUserId, routinesList);
   return getRoutines(lineUserId);
+}
+
+/**
+ * Client API: Fetches user's medical appointments
+ */
+function getUserAppointments(lineUserId) {
+  ensureUserRegistered(lineUserId);
+  return getAppointments(lineUserId);
+}
+
+/**
+ * Client API: Deletes an appointment by row index
+ */
+function deleteUserAppointment(lineUserId, rowIndex) {
+  ensureUserRegistered(lineUserId);
+  return deleteAppointment(lineUserId, rowIndex);
 }
