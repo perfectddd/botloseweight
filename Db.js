@@ -11,15 +11,17 @@ function getSpreadsheet() {
   if (_cachedSpreadsheet) return _cachedSpreadsheet;
   try {
     _cachedSpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-    return _cachedSpreadsheet;
+    if (_cachedSpreadsheet) return _cachedSpreadsheet;
   } catch (e) {
-    var sheetId = PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID");
-    if (sheetId) {
-      _cachedSpreadsheet = SpreadsheetApp.openById(sheetId);
-      return _cachedSpreadsheet;
-    }
-    throw new Error("Cannot access spreadsheet. Please bind the script to a sheet or set SPREADSHEET_ID in Script Properties.");
+    Logger.log("No active spreadsheet available: " + e.message);
   }
+
+  var sheetId = PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID");
+  if (sheetId) {
+    _cachedSpreadsheet = SpreadsheetApp.openById(sheetId);
+    return _cachedSpreadsheet;
+  }
+  throw new Error("Cannot access spreadsheet. Please bind the script to a sheet or set SPREADSHEET_ID in Script Properties.");
 }
 
 function sanitizeUserId(userId) {
@@ -38,19 +40,19 @@ function initializeDatabase() {
     "Users": [
       "line_user_id", "display_name", "height", "target_weight", 
       "gender", "age", "activity_level", "daily_calorie_target", 
-      "google_fit_token", "current_weight", "created_at"
+      "google_fit_token", "current_weight", "health_conditions", "calorie_target_mode", "created_at"
     ],
     "FoodLogs": [
       "timestamp", "line_user_id", "meal_type", "food_name", 
       "calories", "protein", "carbs", "fat", "photo_url",
-      "sugar", "sodium", "cholesterol", "ingredients"
+      "sugar", "sodium", "cholesterol", "ingredients", "phosphorus", "potassium"
     ],
     "WeightLogs": [
       "timestamp", "line_user_id", "weight"
     ],
     "ExerciseLogs": [
       "timestamp", "line_user_id", "exercise_name", "calories_burned", 
-      "duration_minutes", "reps", "source"
+      "duration_minutes", "reps", "source", "photo_url"
     ],
     "DebugLogs": [
       "timestamp", "event_type", "user_id", "error_message", "stack_trace", "details"
@@ -60,7 +62,8 @@ function initializeDatabase() {
     ],
     "BloodTests": [
       "timestamp", "line_user_id", "sugar", "cholesterol", "triglycerides", 
-      "hdl", "ldl", "uric_acid", "bun", "creatinine"
+      "hdl", "ldl", "uric_acid", "bun", "creatinine", "test_date", "source", "fasting_hours",
+      "hba1c", "egfr", "potassium", "phosphorus", "ast", "alt", "hemoglobin", "wbc", "platelets", "notes"
     ],
     "Appointments": [
       "timestamp", "line_user_id", "patient_name", "hospital_name",
@@ -98,7 +101,7 @@ function updateDatabaseSchema() {
       var lastCol = foodLogsSheet.getLastColumn();
       if (lastCol > 0) {
         var headers = foodLogsSheet.getRange(1, 1, 1, lastCol).getValues()[0];
-        var requiredHeaders = ["sugar", "sodium", "cholesterol", "ingredients"];
+        var requiredHeaders = ["sugar", "sodium", "cholesterol", "ingredients", "phosphorus", "potassium"];
         var missingHeaders = [];
         
         requiredHeaders.forEach(function(h) {
@@ -135,7 +138,7 @@ function updateDatabaseSchema() {
           delete _sheetDataCache["ExerciseLogs"];
         }
         
-        // Double check source column just in case
+        // Double check source and photo columns just in case
         headers = exerciseLogsSheet.getRange(1, 1, 1, exerciseLogsSheet.getLastColumn()).getValues()[0];
         if (headers.indexOf("source") === -1) {
           Logger.log("Updating ExerciseLogs schema. Adding missing header: source");
@@ -145,10 +148,20 @@ function updateDatabaseSchema() {
           range.setFontWeight("bold");
           delete _sheetDataCache["ExerciseLogs"];
         }
+
+        headers = exerciseLogsSheet.getRange(1, 1, 1, exerciseLogsSheet.getLastColumn()).getValues()[0];
+        if (headers.indexOf("photo_url") === -1) {
+          Logger.log("Updating ExerciseLogs schema. Adding missing header: photo_url");
+          var photoWriteCol = exerciseLogsSheet.getLastColumn() + 1;
+          var photoRange = exerciseLogsSheet.getRange(1, photoWriteCol, 1, 1);
+          photoRange.setValues([["photo_url"]]);
+          photoRange.setFontWeight("bold");
+          delete _sheetDataCache["ExerciseLogs"];
+        }
       }
     }
     
-    // Migrate Users schema to include current_weight
+    // Migrate Users schema to include current_weight and health conditions
     var usersSheet = ss.getSheetByName("Users");
     if (usersSheet) {
       var lastCol = usersSheet.getLastColumn();
@@ -162,7 +175,33 @@ function updateDatabaseSchema() {
           range.setFontWeight("bold");
           delete _sheetDataCache["Users"];
         }
+        headers = usersSheet.getRange(1, 1, 1, usersSheet.getLastColumn()).getValues()[0];
+        if (headers.indexOf("health_conditions") === -1) {
+          var conditionsCol = usersSheet.getLastColumn() + 1;
+          usersSheet.getRange(1, conditionsCol, 1, 1).setValues([["health_conditions"]]).setFontWeight("bold");
+          delete _sheetDataCache["Users"];
+        }
+        headers = usersSheet.getRange(1, 1, 1, usersSheet.getLastColumn()).getValues()[0];
+        if (headers.indexOf("calorie_target_mode") === -1) {
+          var targetModeCol = usersSheet.getLastColumn() + 1;
+          usersSheet.getRange(1, targetModeCol, 1, 1).setValues([["calorie_target_mode"]]).setFontWeight("bold");
+          delete _sheetDataCache["Users"];
+        }
       }
+    }
+
+    var bloodTestsSheet = ss.getSheetByName("BloodTests");
+    if (bloodTestsSheet && bloodTestsSheet.getLastColumn() > 0) {
+      var bloodHeaders = bloodTestsSheet.getRange(1, 1, 1, bloodTestsSheet.getLastColumn()).getValues()[0];
+      var bloodRequired = ["test_date", "source", "fasting_hours", "hba1c", "egfr", "potassium", "phosphorus", "ast", "alt", "hemoglobin", "wbc", "platelets", "notes"];
+      var missingBlood = bloodRequired.filter(function(h) { return bloodHeaders.indexOf(h) === -1; });
+      if (missingBlood.length > 0) {
+        var bloodWriteCol = bloodTestsSheet.getLastColumn() + 1;
+        bloodTestsSheet.getRange(1, bloodWriteCol, 1, missingBlood.length).setValues([missingBlood]).setFontWeight("bold");
+        delete _sheetDataCache["BloodTests"];
+      }
+    }
+    
     // Ensure Appointments sheet exists
     var appointmentsSheet = ss.getSheetByName("Appointments");
     if (!appointmentsSheet) {
@@ -349,7 +388,7 @@ function calculateRecommendedCalories(user) {
 /**
  * Logs a food item
  */
-function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, photoUrl, sugar, sodium, cholesterol, ingredients) {
+function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, photoUrl, sugar, sodium, cholesterol, ingredients, phosphorus, potassium) {
   lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
@@ -378,7 +417,9 @@ function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, 
       "sugar": Math.round(sugar || 0),
       "sodium": Math.round(sodium || 0),
       "cholesterol": Math.round(cholesterol || 0),
-      "ingredients": ingredients || ""
+      "ingredients": ingredients || "",
+      "phosphorus": Math.round(phosphorus || 0),
+      "potassium": Math.round(potassium || 0)
     };
     
     for (var i = 0; i < headers.length; i++) {
@@ -401,6 +442,10 @@ function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, 
  */
 function logWeight(lineUserId, weight) {
   lineUserId = sanitizeUserId(lineUserId);
+  var parsedWeight = parseFloat(weight);
+  if (!lineUserId || !isFinite(parsedWeight) || parsedWeight <= 0) {
+    throw new Error("Invalid user ID or weight value.");
+  }
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -412,33 +457,30 @@ function logWeight(lineUserId, weight) {
     sheet.appendRow([
       new Date(),
       lineUserId,
-      parseFloat(weight)
+      parsedWeight
     ]);
     delete _sheetDataCache["WeightLogs"];
-    
-    // Update weight in user profile as current weight
-    var user = getUser(lineUserId);
-    if (user) {
-      user.weight = parseFloat(weight);
-      user.current_weight = parseFloat(weight);
-      saveUser(user);
-    } else {
-      saveUser({
-        line_user_id: lineUserId,
-        weight: parseFloat(weight),
-        current_weight: parseFloat(weight)
-      });
-    }
-    return true;
   } finally {
     lock.releaseLock();
   }
+
+  // saveUser obtains the same script lock, so update the profile only after
+  // releasing the WeightLogs lock to avoid a non-reentrant lock timeout.
+  var user = getUser(lineUserId) || { line_user_id: lineUserId };
+  user.weight = parsedWeight;
+  user.current_weight = parsedWeight;
+  if (user.calorie_target_mode !== "manual") {
+    user.calorie_target_mode = "auto";
+    user.daily_calorie_target = 0;
+  }
+  saveUser(user);
+  return true;
 }
 
 /**
  * Logs an exercise activity
  */
-function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
+function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source, photoUrl) {
   lineUserId = sanitizeUserId(lineUserId);
   var lock = LockService.getScriptLock();
   try {
@@ -461,7 +503,8 @@ function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, 
       "calories_burned": Math.round(caloriesBurned || 0),
       "duration_minutes": Math.round(durationMinutes || 0),
       "reps": Math.round(reps || 0),
-      "source": source || "manual"
+      "source": source || "manual",
+      "photo_url": photoUrl || ""
     };
     
     for (var i = 0; i < headers.length; i++) {
@@ -610,7 +653,13 @@ function deleteLogEntry(sheetName, rowIndex, lineUserId) {
  */
 function getDailySummary(lineUserId) {
   lineUserId = sanitizeUserId(lineUserId);
+  if (!lineUserId) {
+    throw new Error("LINE user ID is missing. Open the dashboard from LINE LIFF or provide a valid userId.");
+  }
   var user = getUser(lineUserId) || saveUser({ line_user_id: lineUserId });
+  if (!user) {
+    throw new Error("Unable to create or load the user profile for this LINE user ID.");
+  }
   
   var foodLogs = getSheetDataAsJson("FoodLogs");
   var exerciseLogs = getSheetDataAsJson("ExerciseLogs");
@@ -623,6 +672,8 @@ function getDailySummary(lineUserId) {
   var sugar = 0;
   var sodium = 0;
   var cholesterol = 0;
+  var phosphorus = 0;
+  var potassium = 0;
   var todayFoodList = [];
   
   // Aggregate Food
@@ -636,6 +687,8 @@ function getDailySummary(lineUserId) {
       sugar += parseFloat(log.sugar || 0);
       sodium += parseFloat(log.sodium || 0);
       cholesterol += parseFloat(log.cholesterol || 0);
+      phosphorus += parseFloat(log.phosphorus || 0);
+      potassium += parseFloat(log.potassium || 0);
       
       var logDate = parseSafeDate(log.timestamp) || new Date();
       todayFoodList.push({
@@ -649,6 +702,8 @@ function getDailySummary(lineUserId) {
         sugar: Math.round(log.sugar || 0),
         sodium: Math.round(log.sodium || 0),
         cholesterol: Math.round(log.cholesterol || 0),
+        phosphorus: Math.round(log.phosphorus || 0),
+        potassium: Math.round(log.potassium || 0),
         ingredients: log.ingredients || "",
         photoUrl: log.photo_url,
         time: Utilities.formatDate(logDate, "GMT+7", "HH:mm")
@@ -682,6 +737,7 @@ function getDailySummary(lineUserId) {
           duration: exLog.duration_minutes,
           reps: exLog.reps || 0,
           source: exLog.source,
+          photoUrl: exLog.photo_url || "",
           time: timeLabel,
           _timestamp: exDate.getTime()
         });
@@ -715,6 +771,7 @@ function getDailySummary(lineUserId) {
   var target = parseInt(user.daily_calorie_target || 2000);
   var calorieHistory = get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs);
   var bloodTest = getLatestBloodTest(lineUserId);
+  var nutritionTargets = getNutritionTargets(user, bloodTest, target);
   
   return {
     user: {
@@ -727,6 +784,7 @@ function getDailySummary(lineUserId) {
       gender: user.gender || "",
       age: user.age || 0,
       activityLevel: user.activity_level || "sedentary"
+      ,healthConditions: user.health_conditions || ""
     },
     nutrition: {
       consumed: Math.round(consumed),
@@ -742,8 +800,11 @@ function getDailySummary(lineUserId) {
       micros: {
         sugar: Math.round(sugar),
         sodium: Math.round(sodium),
-        cholesterol: Math.round(cholesterol)
-      }
+        cholesterol: Math.round(cholesterol),
+        phosphorus: Math.round(phosphorus),
+        potassium: Math.round(potassium)
+      },
+      targets: nutritionTargets
     },
     foodList: todayFoodList,
     exerciseList: todayExerciseList,
@@ -929,6 +990,7 @@ function get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs) {
  * Logs a blood test entry
  */
 function logBloodTest(lineUserId, data) {
+  updateDatabaseSchema();
   var ss = getSpreadsheet();
   var sheet = ss.getSheetByName("BloodTests");
   if (!sheet) initializeDatabase();
@@ -947,7 +1009,20 @@ function logBloodTest(lineUserId, data) {
     "ldl": parseFloat(data.ldl || 0),
     "uric_acid": parseFloat(data.uric_acid || data.uricAcid || 0),
     "bun": parseFloat(data.bun || 0),
-    "creatinine": parseFloat(data.creatinine || 0)
+    "creatinine": parseFloat(data.creatinine || 0),
+    "test_date": data.test_date || data.testDate || "",
+    "source": data.source || "manual",
+    "fasting_hours": parseFloat(data.fasting_hours || data.fastingHours || 0),
+    "hba1c": parseFloat(data.hba1c || 0),
+    "egfr": parseFloat(data.egfr || 0),
+    "potassium": parseFloat(data.potassium || 0),
+    "phosphorus": parseFloat(data.phosphorus || 0),
+    "ast": parseFloat(data.ast || 0),
+    "alt": parseFloat(data.alt || 0),
+    "hemoglobin": parseFloat(data.hemoglobin || 0),
+    "wbc": parseFloat(data.wbc || 0),
+    "platelets": parseFloat(data.platelets || 0),
+    "notes": String(data.notes || "").substring(0, 500)
   };
   
   for (var i = 0; i < headers.length; i++) {
@@ -990,10 +1065,54 @@ function getLatestBloodTest(lineUserId) {
       uricAcid: latestLog.uric_acid || 0,
       bun: latestLog.bun || 0,
       creatinine: latestLog.creatinine || 0,
+      testDate: latestLog.test_date || "",
+      source: latestLog.source || "manual",
+      fastingHours: latestLog.fasting_hours || 0,
+      hba1c: latestLog.hba1c || 0,
+      egfr: latestLog.egfr || 0,
+      potassium: latestLog.potassium || 0,
+      phosphorus: latestLog.phosphorus || 0,
+      ast: latestLog.ast || 0,
+      alt: latestLog.alt || 0,
+      hemoglobin: latestLog.hemoglobin || 0,
+      wbc: latestLog.wbc || 0,
+      platelets: latestLog.platelets || 0,
+      notes: latestLog.notes || "",
       date: Utilities.formatDate(new Date(latestLog.timestamp), Session.getScriptTimeZone(), "dd MMM yyyy")
     };
   }
   return null;
+}
+
+/**
+ * Creates transparent, editable nutrition limits from user conditions and labs.
+ * Kidney-related potassium/phosphorus limits remain monitor-only unless a clinician
+ * has supplied explicit targets in a future profile field.
+ */
+function getNutritionTargets(user, bloodTest, calorieTarget) {
+  var conditions = String(user.health_conditions || "").toLowerCase();
+  var targets = {
+    sugar: 24,
+    sodium: 2000,
+    cholesterol: 300,
+    phosphorus: 800,
+    potassium: 2000,
+    sodiumSource: "general",
+    phosphorusMode: "monitor",
+    potassiumMode: "monitor"
+  };
+  if (conditions.indexOf("hypertension") >= 0 || conditions.indexOf("ความดัน") >= 0) {
+    targets.sodium = 1500;
+    targets.sodiumSource = "hypertension_rule";
+  }
+  if (conditions.indexOf("kidney") >= 0 || conditions.indexOf("ไต") >= 0 || (bloodTest && bloodTest.egfr > 0 && bloodTest.egfr < 60)) {
+    targets.potassiumMode = "monitor_clinician_target_required";
+    targets.phosphorusMode = "monitor_clinician_target_required";
+  }
+  if (conditions.indexOf("diabetes") >= 0 || conditions.indexOf("เบาหวาน") >= 0) {
+    targets.sugar = 24;
+  }
+  return targets;
 }
 
 /**

@@ -10,14 +10,16 @@
 function doGet(e) {
   if (e && e.parameter && e.parameter.debug) {
     try {
+      var expectedDebugToken = PropertiesService.getScriptProperties().getProperty("DEBUG_TOKEN");
+      if (!expectedDebugToken || e.parameter.debug !== expectedDebugToken) {
+        return ContentService.createTextOutput("Not found")
+          .setMimeType(ContentService.MimeType.TEXT);
+      }
       var ss = getSpreadsheet();
       var debugData = {
         spreadsheetId: ss.getId(),
         sheets: ss.getSheets().map(function(s) { return s.getName(); }),
         usersCount: getSheetDataAsJson("Users").length,
-        usersList: getSheetDataAsJson("Users").map(function(u) {
-          return { id: u.line_user_id, name: u.display_name, current_weight: u.current_weight };
-        }),
         foodLogsCount: getSheetDataAsJson("FoodLogs").length,
         exerciseLogsCount: getSheetDataAsJson("ExerciseLogs").length,
         weightLogsCount: getSheetDataAsJson("WeightLogs").length
@@ -122,7 +124,7 @@ function doPost(e) {
           // Unsupported message type reply
           pushMessage(lineUserId, {
             type: "text",
-            text: "สวัสดีครับ! บอทรับเฉพาะข้อความตัวอักษรเพื่อบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย หรือส่งภาพถ่ายอาหารมาให้วิเคราะห์ได้เลยครับ 🍽️"
+            text: "สวัสดีครับ! บอทรองรับข้อความสำหรับบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย และรูปอาหาร รูป workout หรือผลตรวจเลือดครับ 🍽️🏃"
           });
         }
       } else if (event.type === "postback") {
@@ -252,7 +254,9 @@ function handleTextMessage(lineUserId, text) {
       sugar: result.sugar || 0,
       sodium: result.sodium || 0,
       cholesterol: result.cholesterol || 0,
-      ingredients: result.ingredients || "ไม่ระบุ"
+      ingredients: result.ingredients || "ไม่ระบุ",
+      phosphorus: result.phosphorus || 0,
+      potassium: result.potassium || 0
     };
     logFood(
       lineUserId,
@@ -266,7 +270,9 @@ function handleTextMessage(lineUserId, text) {
       foodData.sugar,
       foodData.sodium,
       foodData.cholesterol,
-      foodData.ingredients
+      foodData.ingredients,
+      foodData.phosphorus,
+      foodData.potassium
     );
     var summary = getDailySummary(lineUserId);
     sendFlexFoodLog(lineUserId, foodData, summary);
@@ -301,16 +307,24 @@ function handleImageMessage(lineUserId, messageId) {
       sendFlexBloodTestLog(lineUserId, analysisResult, token);
       
     } else if (analysisResult.image_type === "exercise") {
-      // Log exercise from image
-      var exData = {
-        name: analysisResult.exercise_name || "ออกกำลังกาย",
-        calories: analysisResult.calories || 150,
-        duration: analysisResult.duration || 0,
-        reps: analysisResult.reps || 0
+      var exerciseData = {
+        name: analysisResult.name || "ออกกำลังกายจากรูปภาพ",
+        calories: Math.max(0, Number(analysisResult.calories_burned || analysisResult.calories) || 0),
+        duration: Math.max(0, Number(analysisResult.duration) || 0),
+        reps: Math.max(0, Number(analysisResult.reps) || 0),
+        matched_english_name: analysisResult.matched_english_name || ""
       };
-      logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "image");
-      var summary = getDailySummary(lineUserId);
-      sendFlexExerciseLog(lineUserId, exData, summary);
+      logExercise(
+        lineUserId,
+        exerciseData.name,
+        exerciseData.calories,
+        exerciseData.duration,
+        exerciseData.reps,
+        "image",
+        "line_message_image_" + messageId
+      );
+      var exerciseSummary = getDailySummary(lineUserId);
+      sendFlexExerciseLog(lineUserId, exerciseData, exerciseSummary);
       
     } else if (analysisResult.image_type === "food") {
       // Log food item to Sheet
@@ -324,7 +338,9 @@ function handleImageMessage(lineUserId, messageId) {
         sugar: analysisResult.sugar || 0,
         sodium: analysisResult.sodium || 0,
         cholesterol: analysisResult.cholesterol || 0,
-        ingredients: analysisResult.ingredients || "ไม่ระบุ"
+        ingredients: analysisResult.ingredients || "ไม่ระบุ",
+        phosphorus: analysisResult.phosphorus || 0,
+        potassium: analysisResult.potassium || 0
       };
       logFood(
         lineUserId,
@@ -338,7 +354,9 @@ function handleImageMessage(lineUserId, messageId) {
         foodData.sugar,
         foodData.sodium,
         foodData.cholesterol,
-        foodData.ingredients
+        foodData.ingredients,
+        foodData.phosphorus,
+        foodData.potassium
       );
       
       // Send rich summary Flex Message
@@ -363,7 +381,7 @@ function handleImageMessage(lineUserId, messageId) {
     logErrorToSheet("handleImageMessage", lineUserId, e, "messageId: " + messageId);
     pushMessage(lineUserId, {
       type: "text",
-      text: "❌ ขออภัยด้วยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง หรือพิมพ์บันทึกเมนูด้วยข้อความแทนนะครับ"
+      text: "❌ ขออภัยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่ หรือพิมพ์รายละเอียดอาหาร/การออกกำลังกายแทนครับ"
     });
   }
 }
@@ -511,9 +529,14 @@ function updateUserSettings(lineUserId, data) {
   user.gender = data.gender || user.gender || "male";
   user.age = parseInt(data.age || user.age || 0);
   user.activity_level = data.activityLevel || user.activity_level || "sedentary";
+  user.health_conditions = String(Object.prototype.hasOwnProperty.call(data, "healthConditions") ? data.healthConditions : (user.health_conditions || "")).trim().substring(0, 500);
   
   if (data.dailyCalorieTarget) {
     user.daily_calorie_target = parseInt(data.dailyCalorieTarget);
+    user.calorie_target_mode = "manual";
+  } else {
+    user.daily_calorie_target = 0;
+    user.calorie_target_mode = "auto";
   }
   
   saveUser(user);
@@ -785,6 +808,53 @@ function logUserWeight(lineUserId, weight) {
 function logUserExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
   ensureUserRegistered(lineUserId);
   logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: Estimates and logs a home-made meal from user-supplied ingredients.
+ */
+function logCustomMeal(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  data = data || {};
+
+  var menuName = String(data.menuName || "").trim();
+  var ingredients = String(data.ingredients || "").trim();
+  var seasonings = String(data.seasonings || "").trim();
+  var servings = Math.max(1, Math.min(20, parseInt(data.servings, 10) || 1));
+  var allowedMeals = { breakfast: true, lunch: true, dinner: true, snack: true };
+  var mealType = allowedMeals[data.mealType] ? data.mealType : "snack";
+
+  if (!menuName || menuName.length > 120) {
+    throw new Error("กรุณาระบุชื่อเมนูไม่เกิน 120 ตัวอักษร");
+  }
+  if (!ingredients || ingredients.length > 2000 || seasonings.length > 1000) {
+    throw new Error("กรุณาระบุวัตถุดิบ และจำกัดรายละเอียดไม่เกินที่ระบบรองรับ");
+  }
+
+  var estimate = analyzeCustomMeal(menuName, ingredients, seasonings, servings) || {};
+  var combinedIngredients = ingredients + (seasonings ? " | เครื่องปรุง: " + seasonings : "");
+  var numberOrZero = function(value) {
+    var parsed = Number(value);
+    return isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+
+  logFood(
+    lineUserId,
+    mealType,
+    menuName,
+    numberOrZero(estimate.calories),
+    numberOrZero(estimate.protein),
+    numberOrZero(estimate.carbs),
+    numberOrZero(estimate.fat),
+    "",
+    numberOrZero(estimate.sugar),
+    numberOrZero(estimate.sodium),
+    numberOrZero(estimate.cholesterol),
+    combinedIngredients,
+    numberOrZero(estimate.phosphorus),
+    numberOrZero(estimate.potassium)
+  );
   return getDailySummary(lineUserId);
 }
 

@@ -29,6 +29,7 @@
       --color-teal: #14B8A6;
       --color-teal-dark: #0F766E;
       --color-teal-light: rgba(20, 184, 166, 0.1);
+      --color-emerald: #10B981;
       --color-blue: #3B82F6;
       --color-violet: #6366F1;
       --color-dark-blue: #334155;
@@ -943,6 +944,9 @@
 
     <!-- FOOD SECTION -->
     <div id="food-section">
+      <div style="display: flex; justify-content: flex-end; margin: 0 0 10px;">
+        <button type="button" class="submit-btn" style="width: auto; padding: 9px 14px; font-size: 12px; margin: 0; background: var(--color-teal);" onclick="toggleCustomMealModal(true)">🍲 เพิ่มเมนูทำเอง</button>
+      </div>
       <!-- MACRONUTRIENTS PROGRESS -->
       <div class="glass-card">
         <h3 style="font-size: 14px; margin-bottom: 14px; font-weight: 700; color: var(--text-primary);">สารอาหารหลักประจำวัน</h3>
@@ -1039,13 +1043,45 @@
             </div>
             <div class="macro-remaining-label" id="remaining-cholesterol">เหลือโควตาอีก 300 mg</div>
           </div>
+          
+          <!-- Phosphorus -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot" style="background-color: var(--color-blue);"></span>ฟอสฟอรัส (Phosphorus)
+              </span>
+              <span class="macro-val"><span id="current-phosphorus">0</span> / <strong id="target-phosphorus">800mg</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-phosphorus" class="progress-fill" style="background-color: var(--color-blue); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-phosphorus">เหลือโควตาอีก 800 mg</div>
+          </div>
+          
+          <!-- Potassium -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot" style="background-color: var(--color-amber);"></span>โพแทสเซียม (Potassium)
+              </span>
+              <span class="macro-val"><span id="current-potassium">0</span> / <strong id="target-potassium">2,000mg</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-potassium" class="progress-fill" style="background-color: var(--color-amber); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-potassium">เหลือโควตาอีก 2,000 mg</div>
+          </div>
+
 
         </div>
       </div>
 
       <!-- FOOD HISTORY LOG CARD -->
       <div class="glass-card" style="padding-bottom: 12px;">
-        <h3 style="font-size: 14px; margin-bottom: 12px; font-weight: 700; color: var(--text-primary);">🍳 รายการอาหารที่บันทึกวันนี้</h3>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;">
+          <h3 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">🍳 รายการอาหารที่บันทึกวันนี้</h3>
+          <button class="submit-btn" style="width: auto; padding: 6px 10px; font-size: 11px; margin-top: 0; box-shadow: none; background-color: var(--color-teal);" onclick="toggleCustomMealModal(true)">➕ เมนูทำเอง</button>
+        </div>
         <div id="meals-list" class="log-list">
           <div class="empty-message">ยังไม่มีรายการอาหารที่บันทึกสำหรับวันนี้</div>
         </div>
@@ -1214,6 +1250,12 @@
         </div>
 
         <div class="form-group">
+          <label for="healthConditions">โรคประจำตัว/ภาวะสุขภาพ</label>
+          <input type="text" id="healthConditions" class="form-control" maxlength="500" placeholder="เช่น เบาหวานชนิดที่ 2, ความดันสูง, โรคไต (คั่นด้วยเครื่องหมายจุลภาค)">
+          <span style="font-size: 10px; color: var(--text-secondary); margin-top: 4px; display: block;">ใช้เป็นข้อมูลประกอบการตั้งเป้าสารอาหาร ไม่ใช่การวินิจฉัย</span>
+        </div>
+
+        <div class="form-group">
           <label for="dailyCalorieTarget">เป้าหมายแคลอรีต่อวัน (kcal)</label>
           <input type="number" id="dailyCalorieTarget" class="form-control" placeholder="ปล่อยว่างเพื่อให้ระบบคำนวณอัตโนมัติ">
           <span style="font-size: 10px; color: var(--text-secondary); margin-top: 4px; display: block;">*หากปล่อยว่าง ระบบจะคำนวณจาก TDEE - 500 kcal สำหรับลดน้ำหนัก</span>
@@ -1231,6 +1273,50 @@
           <div class="empty-message" style="grid-column: span 3; padding: 10px 0;">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- CUSTOM HOME-MADE MEAL MODAL -->
+  <div class="modal-overlay" id="custom-meal-modal">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header">
+        <h2>🍲 บันทึกเมนูทำเอง</h2>
+        <button class="close-modal-btn" onclick="toggleCustomMealModal(false)">&times;</button>
+      </div>
+
+      <form id="custom-meal-form" onsubmit="saveCustomMeal(event)">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="custom-menu-name">ชื่อเมนู</label>
+            <input type="text" id="custom-menu-name" class="form-control" required maxlength="120" placeholder="เช่น ข้าวผัดอกไก่สูตรบ้านฉัน">
+          </div>
+          <div class="form-group">
+            <label for="custom-meal-type">มื้ออาหาร</label>
+            <select id="custom-meal-type" class="form-control">
+              <option value="breakfast">มื้อเช้า</option>
+              <option value="lunch">มื้อกลางวัน</option>
+              <option value="dinner">มื้อเย็น</option>
+              <option value="snack">มื้อว่าง</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="custom-ingredients">วัตถุดิบและปริมาณ</label>
+          <textarea id="custom-ingredients" class="form-control" required maxlength="2000" rows="4" placeholder="เช่น ข้าวสวย 150 กรัม, อกไก่ 120 กรัม, ไข่ 1 ฟอง"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="custom-seasonings">เครื่องปรุงและปริมาณ</label>
+          <textarea id="custom-seasonings" class="form-control" maxlength="1000" rows="3" placeholder="เช่น ซีอิ๊วขาว 1 ช้อนชา, น้ำมัน 1 ช้อนชา"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="custom-servings">สูตรนี้ทำได้กี่ที่</label>
+          <input type="number" id="custom-servings" class="form-control" required min="1" max="20" value="1">
+          <span style="font-size: 10px; color: var(--text-secondary); margin-top: 4px; display: block;">AI จะประเมินสารอาหารต่อ 1 ที่จากรายละเอียดที่กรอก</span>
+        </div>
+
+        <button type="submit" class="submit-btn">🤖 ประเมินและบันทึกเมนู</button>
+      </form>
     </div>
   </div>
 
@@ -1426,6 +1512,55 @@
             <input type="number" id="bt-creatinine" step="0.01" class="form-control" placeholder="เช่น 0.8">
           </div>
         </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-test-date">วันที่ตรวจ</label>
+            <input type="date" id="bt-test-date" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-fasting">งดอาหาร (ชั่วโมง)</label>
+            <input type="number" id="bt-fasting" min="0" max="72" step="0.5" class="form-control" placeholder="เช่น 8">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-hba1c">HbA1c (%)</label>
+            <input type="number" id="bt-hba1c" min="0" max="30" step="0.1" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-egfr">eGFR</label>
+            <input type="number" id="bt-egfr" min="0" max="250" step="0.1" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-potassium">โพแทสเซียม</label>
+            <input type="number" id="bt-potassium" min="0" max="20" step="0.01" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-phosphorus">ฟอสฟอรัส</label>
+            <input type="number" id="bt-phosphorus" min="0" max="1000" step="0.1" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-ast">AST (U/L)</label>
+            <input type="number" id="bt-ast" min="0" max="5000" step="0.1" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-alt">ALT (U/L)</label>
+            <input type="number" id="bt-alt" min="0" max="5000" step="0.1" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="bt-notes">หมายเหตุจากใบตรวจ/แพทย์</label>
+          <textarea id="bt-notes" class="form-control" maxlength="500" rows="2"></textarea>
+        </div>
         
         <button type="submit" class="submit-btn" style="background: var(--color-teal); box-shadow: 0 4px 12px rgba(20, 184, 166, 0.2);">💾 ยืนยันบันทึกผลแล็บ</button>
       </form>
@@ -1455,6 +1590,15 @@
     var globalData = null;
     var currentTab = "meals";
     var initTimeout = null;
+
+    function escapeHtml(value) {
+      return String(value == null ? "" : value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
 
     // 1. Initialize LIFF App
     document.addEventListener("DOMContentLoaded", function() {
@@ -1584,7 +1728,13 @@
 
     // 2. Fetch data from Google Sheets via google.script.run
     function fetchData(userId, displayName) {
+      userId = String(userId || "").replace(/^['"]|['"]$/g, "").trim();
       console.log("fetchData triggered for user:", userId, "displayName:", displayName);
+      if (!userId) {
+        console.warn("Missing LINE user ID; switching to mock user instead of calling the server with an empty ID.");
+        fallbackToMock();
+        return;
+      }
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         console.log("Executing google.script.run.getCombinedDashboardData server-side...");
         google.script.run
@@ -1625,12 +1775,12 @@
               target: 1750,
               remaining: 580,
               macros: { protein: 85, carbs: 165, fat: 40 },
-              micros: { sugar: 18, sodium: 1450, cholesterol: 190 }
+              micros: { sugar: 18, sodium: 1450, cholesterol: 190, phosphorus: 380, potassium: 980 }
             },
             foodList: [
-              { id: 2, name: "กะเพราอกไก่ไข่ดาว", meal: "lunch", calories: 550, protein: 35, carbs: 65, fat: 15, sugar: 4, sodium: 650, cholesterol: 180, ingredients: "ข้าวหอมมะลิ, อกไก่, ไข่ไก่, ใบกะเพรา, พริกขี้ฟ้า, กระเทียม, น้ำมันพืช, ซีอิ๊วขาว", time: "12:15" },
-              { id: 3, name: "เวย์โปรตีน 1 สกู๊ป", meal: "snack", calories: 120, protein: 25, carbs: 3, fat: 1, sugar: 1, sodium: 50, cholesterol: 5, ingredients: "เวย์โปรตีนคอนเซนเทรต, ผงโกโก้", time: "15:40" },
-              { id: 4, name: "ข้าวมันไก่ต้ม (เลี่ยงหนัง)", meal: "dinner", calories: 750, protein: 25, carbs: 97, fat: 24, sugar: 13, sodium: 750, cholesterol: 5, ingredients: "ข้าวหอมมะลิ, อกไก่ต้ม, ขิง, เต้าเจี้ยว, น้ำตาลทราย, แตงกวา", time: "19:00" }
+              { id: 2, name: "กะเพราอกไก่ไข่ดาว", meal: "lunch", calories: 550, protein: 35, carbs: 65, fat: 15, sugar: 4, sodium: 650, cholesterol: 180, phosphorus: 250, potassium: 450, ingredients: "ข้าวหอมมะลิ, อกไก่, ไข่ไก่, ใบกะเพรา, พริกขี้ฟ้า, กระเทียม, น้ำมันพืช, ซีอิ๊วขาว", time: "12:15" },
+              { id: 3, name: "เวย์โปรตีน 1 สกู๊ป", meal: "snack", calories: 120, protein: 25, carbs: 3, fat: 1, sugar: 1, sodium: 50, cholesterol: 5, phosphorus: 120, potassium: 180, ingredients: "เวย์โปรตีนคอนเซนเทรต, ผงโกโก้", time: "15:40" },
+              { id: 4, name: "ข้าวมันไก่ต้ม (เลี่ยงหนัง)", meal: "dinner", calories: 750, protein: 25, carbs: 97, fat: 24, sugar: 13, sodium: 750, cholesterol: 5, phosphorus: 180, potassium: 380, ingredients: "ข้าวหอมมะลิ, อกไก่ต้ม, ขิง, เต้าเจี้ยว, น้ำตาลทราย, แตงกวา", time: "19:00" }
             ],
             exerciseList: [
               { id: 2, name: "วิ่งจ็อกกิ้งสวนสาธารณะ", calories: 250, duration: 30, source: "google_fit", time: "17:30" },
@@ -1738,9 +1888,9 @@
         var sodiumCurrent = data.nutrition.micros ? data.nutrition.micros.sodium : 0;
         var cholesterolCurrent = data.nutrition.micros ? data.nutrition.micros.cholesterol : 0;
         
-        var sugarTarget = 24; 
-        var sodiumTarget = 2000; 
-        var cholesterolTarget = 300; 
+        var sugarTarget = (data.nutrition.targets && data.nutrition.targets.sugar) || 24; 
+        var sodiumTarget = (data.nutrition.targets && data.nutrition.targets.sodium) || 2000; 
+        var cholesterolTarget = (data.nutrition.targets && data.nutrition.targets.cholesterol) || 300; 
         
         document.getElementById("current-sugar").innerText = sugarCurrent + "g";
         var fillSugar = document.getElementById("fill-sugar");
@@ -1786,6 +1936,53 @@
           remCholesterolEl.innerText = "เหลือโควตาอีก " + (cholesterolTarget - cholesterolCurrent).toLocaleString() + " mg";
           remCholesterolEl.style.color = "var(--text-secondary)";
         }
+        
+        // Controlled Nutrients calculations for Phosphorus and Potassium
+        var phosphorusCurrent = data.nutrition.micros ? (data.nutrition.micros.phosphorus || 0) : 0;
+        var potassiumCurrent = data.nutrition.micros ? (data.nutrition.micros.potassium || 0) : 0;
+        
+        var phosphorusTarget = (data.nutrition.targets && data.nutrition.targets.phosphorus) || 800;
+        var potassiumTarget = (data.nutrition.targets && data.nutrition.targets.potassium) || 2000;
+        var phosphorusNeedsClinicianTarget = data.nutrition.targets && data.nutrition.targets.phosphorusMode === "monitor_clinician_target_required";
+        var potassiumNeedsClinicianTarget = data.nutrition.targets && data.nutrition.targets.potassiumMode === "monitor_clinician_target_required";
+        
+        document.getElementById("current-phosphorus").innerText = phosphorusCurrent.toLocaleString() + "mg";
+        var fillPhosphorus = document.getElementById("fill-phosphorus");
+        var remPhosphorusEl = document.getElementById("remaining-phosphorus");
+        if (phosphorusNeedsClinicianTarget) {
+          fillPhosphorus.style.width = "0%";
+          remPhosphorusEl.innerText = "ติดตามผลเลือดและรอเป้าจากแพทย์";
+          remPhosphorusEl.style.color = "var(--text-secondary)";
+        } else if (phosphorusCurrent > phosphorusTarget) {
+          fillPhosphorus.style.width = "100%";
+          fillPhosphorus.style.backgroundColor = "var(--color-danger)";
+          remPhosphorusEl.innerText = "กินเกินโควตาไป " + (phosphorusCurrent - phosphorusTarget).toLocaleString() + " mg ⚠️";
+          remPhosphorusEl.style.color = "var(--color-danger)";
+        } else {
+          fillPhosphorus.style.width = Math.min(100, (phosphorusCurrent / phosphorusTarget) * 100) + "%";
+          fillPhosphorus.style.backgroundColor = "var(--color-blue)";
+          remPhosphorusEl.innerText = "เหลือโควตาอีก " + (phosphorusTarget - phosphorusCurrent).toLocaleString() + " mg";
+          remPhosphorusEl.style.color = "var(--text-secondary)";
+        }
+        
+        document.getElementById("current-potassium").innerText = potassiumCurrent.toLocaleString() + "mg";
+        var fillPotassium = document.getElementById("fill-potassium");
+        var remPotassiumEl = document.getElementById("remaining-potassium");
+        if (potassiumNeedsClinicianTarget) {
+          fillPotassium.style.width = "0%";
+          remPotassiumEl.innerText = "ติดตามผลเลือดและรอเป้าจากแพทย์";
+          remPotassiumEl.style.color = "var(--text-secondary)";
+        } else if (potassiumCurrent > potassiumTarget) {
+          fillPotassium.style.width = "100%";
+          fillPotassium.style.backgroundColor = "var(--color-danger)";
+          remPotassiumEl.innerText = "กินเกินโควตาไป " + (potassiumCurrent - potassiumTarget).toLocaleString() + " mg ⚠️";
+          remPotassiumEl.style.color = "var(--color-danger)";
+        } else {
+          fillPotassium.style.width = Math.min(100, (potassiumCurrent / potassiumTarget) * 100) + "%";
+          fillPotassium.style.backgroundColor = "var(--color-amber)";
+          remPotassiumEl.innerText = "เหลือโควตาอีก " + (potassiumTarget - potassiumCurrent).toLocaleString() + " mg";
+          remPotassiumEl.style.color = "var(--text-secondary)";
+        }
 
         // Weight statistics
         document.getElementById("start-weight").innerText = data.user.startingWeight.toFixed(1) + " kg";
@@ -1808,6 +2005,7 @@
         document.getElementById("height").value = data.user.height || "";
         document.getElementById("targetWeight").value = data.user.targetWeight || "";
         document.getElementById("activityLevel").value = data.user.activityLevel || "sedentary";
+        document.getElementById("healthConditions").value = data.user.healthConditions || "";
         document.getElementById("dailyCalorieTarget").value = data.user.dailyCalorieTarget !== calculateRecommendedCaloriesFallback(data.user) ? data.user.dailyCalorieTarget : "";
 
         // Render Blood Summary
@@ -1889,6 +2087,10 @@
       html += getCard("กรดยูริก", bloodTest.uricAcid || bloodTest.uric_acid, "mg/dL", 3.5, 7.2);
       html += getCard("BUN (ค่าไต)", bloodTest.bun, "mg/dL", 7, 20);
       html += getCard("Creatinine", bloodTest.creatinine, "mg/dL", 0.6, 1.2);
+      html += getCard("HbA1c", bloodTest.hba1c, "%", 4, 5.6);
+      html += getCard("eGFR", bloodTest.egfr, "mL/min", 60, null);
+      html += getCard("โพแทสเซียม", bloodTest.potassium, "lab unit", null, null);
+      html += getCard("ฟอสฟอรัส", bloodTest.phosphorus, "lab unit", null, null);
       
       // Add date label
       html += `
@@ -1909,14 +2111,15 @@
       } else {
         var mealsHtml = "";
         globalData.foodList.forEach(function(item) {
-          var ingText = item.ingredients ? `<div class="log-item-sub" style="margin-top: 4px; font-style: italic; color: rgba(255,255,255,0.7); font-size: 11px;">🍳 ส่วนประกอบ: ${item.ingredients}</div>` : "";
-          var microText = `น้ำตาล: ${item.sugar || 0}g • โซเดียม: ${(item.sodium || 0).toLocaleString()}mg • คอล: ${(item.cholesterol || 0).toLocaleString()}mg`;
+          var safeIngredients = escapeHtml(item.ingredients);
+          var ingText = item.ingredients ? `<div class="log-item-sub" style="margin-top: 4px; font-style: italic; color: rgba(255,255,255,0.7); font-size: 11px;">🍳 ส่วนประกอบ: ${safeIngredients}</div>` : "";
+          var microText = `น้ำตาล: ${item.sugar || 0}g • โซเดียม: ${(item.sodium || 0).toLocaleString()}mg • คอล: ${(item.cholesterol || 0).toLocaleString()}mg • ฟอสฟอรัส: ${(item.phosphorus || 0).toLocaleString()}mg • โพแทสเซียม: ${(item.potassium || 0).toLocaleString()}mg`;
           
           mealsHtml += `
             <div class="log-item" id="food-${item.id}" style="flex-direction: column; align-items: stretch; gap: 8px;">
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <div class="log-item-details">
-                  <div class="log-item-name">${item.name}</div>
+                  <div class="log-item-name">${escapeHtml(item.name)}</div>
                   <div class="log-item-sub">${translateMeal(item.meal)} • P:${item.protein}g C:${item.carbs}g F:${item.fat}g • ${item.time} น.</div>
                   <div class="log-item-sub" style="font-size: 10px; color: var(--text-secondary); margin-top: 2px;">${microText}</div>
                   ${ingText}
@@ -1940,11 +2143,12 @@
         var exHtml = "";
         globalData.exerciseList.forEach(function(item) {
           var syncBadge = item.source === "google_fit" ? " 🔄 (Google Fit)" : "";
+          if (item.source === "image") syncBadge = " 📷 (จากรูป)";
           var detailText = item.reps && item.reps > 0 ? `จำนวน: ${item.reps} ครั้ง` : `ระยะเวลา: ${item.duration} นาที`;
           exHtml += `
             <div class="log-item" id="exercise-${item.id}">
               <div class="log-item-details">
-                <div class="log-item-name">${item.name}${syncBadge}</div>
+                <div class="log-item-name">${escapeHtml(item.name)}${syncBadge}</div>
                 <div class="log-item-sub">${detailText} • ${item.time} น.</div>
               </div>
               <div class="log-item-calories minus">-${item.calories}</div>
@@ -2077,7 +2281,82 @@
       }
     }
 
-    // 6.2. Weight modal toggler & handler
+    // 6.2. Home-made meal modal & handler
+    function toggleCustomMealModal(show) {
+      document.getElementById("custom-meal-modal").classList.toggle("active", show);
+      if (show) {
+        document.getElementById("custom-meal-form").reset();
+        document.getElementById("custom-servings").value = "1";
+      }
+    }
+
+    function saveCustomMeal(e) {
+      e.preventDefault();
+      var data = {
+        menuName: document.getElementById("custom-menu-name").value.trim(),
+        mealType: document.getElementById("custom-meal-type").value,
+        ingredients: document.getElementById("custom-ingredients").value.trim(),
+        seasonings: document.getElementById("custom-seasonings").value.trim(),
+        servings: parseInt(document.getElementById("custom-servings").value, 10) || 1
+      };
+
+      if (!data.menuName || !data.ingredients) {
+        alert("กรุณาระบุชื่อเมนูและวัตถุดิบ");
+        return;
+      }
+
+      toggleCustomMealModal(false);
+      showLoadingOverlay("AI กำลังประเมินสารอาหารและบันทึกเมนู...");
+
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(function(summary) {
+            renderDashboard(summary);
+            hideLoadingOverlay();
+          })
+          .withFailureHandler(function(err) {
+            console.error(err);
+            hideLoadingOverlay();
+            alert("บันทึกเมนูไม่สำเร็จ: " + (err.message || err));
+          })
+          .logCustomMeal(currentUserId, data);
+      } else {
+        setTimeout(function() {
+          var calories = Math.max(100, Math.round(450 / data.servings));
+          globalData.foodList.unshift({
+            id: Date.now(),
+            name: data.menuName,
+            meal: data.mealType,
+            calories: calories,
+            protein: 25,
+            carbs: 45,
+            fat: 12,
+            sugar: 4,
+            sodium: 450,
+            cholesterol: 60,
+            phosphorus: 200,
+            potassium: 350,
+            ingredients: data.ingredients + (data.seasonings ? " | เครื่องปรุง: " + data.seasonings : ""),
+            time: new Date().toLocaleTimeString("th-TH", {hour: "2-digit", minute: "2-digit"})
+          });
+          globalData.nutrition.consumed += calories;
+          globalData.nutrition.net += calories;
+          globalData.nutrition.remaining -= calories;
+          globalData.nutrition.macros.protein += 25;
+          globalData.nutrition.macros.carbs += 45;
+          globalData.nutrition.macros.fat += 12;
+          globalData.nutrition.micros.sugar += 4;
+          globalData.nutrition.micros.sodium += 450;
+          globalData.nutrition.micros.cholesterol += 60;
+          globalData.nutrition.micros.phosphorus = (globalData.nutrition.micros.phosphorus || 0) + 200;
+          globalData.nutrition.micros.potassium = (globalData.nutrition.micros.potassium || 0) + 350;
+          renderDashboard(globalData);
+          hideLoadingOverlay();
+        }, 800);
+      }
+    }
+
+    // 6.3. Weight modal toggler & handler
     function toggleAddWeightModal(show) {
       document.getElementById("add-weight-modal").classList.toggle("active", show);
       if (show) {
@@ -2135,8 +2414,9 @@
         age: document.getElementById("age").value,
         height: document.getElementById("height").value,
         targetWeight: document.getElementById("targetWeight").value,
-        activityLevel: document.getElementById("activityLevel").value,
-        dailyCalorieTarget: document.getElementById("dailyCalorieTarget").value
+          activityLevel: document.getElementById("activityLevel").value,
+          dailyCalorieTarget: document.getElementById("dailyCalorieTarget").value,
+          healthConditions: document.getElementById("healthConditions").value
       };
 
       document.getElementById("settings-modal").classList.remove("active");
@@ -3113,6 +3393,15 @@
       document.getElementById("bt-uric").value = bt.uricAcid || "";
       document.getElementById("bt-bun").value = bt.bun || "";
       document.getElementById("bt-creatinine").value = bt.creatinine || "";
+      document.getElementById("bt-test-date").value = bt.testDate || "";
+      document.getElementById("bt-fasting").value = bt.fastingHours || "";
+      document.getElementById("bt-hba1c").value = bt.hba1c || "";
+      document.getElementById("bt-egfr").value = bt.egfr || "";
+      document.getElementById("bt-potassium").value = bt.potassium || "";
+      document.getElementById("bt-phosphorus").value = bt.phosphorus || "";
+      document.getElementById("bt-ast").value = bt.ast || "";
+      document.getElementById("bt-alt").value = bt.alt || "";
+      document.getElementById("bt-notes").value = bt.notes || "";
       
       toggleConfirmBloodTestModal(true);
     }
@@ -3128,7 +3417,17 @@
         ldl: parseFloat(document.getElementById("bt-ldl").value) || 0,
         uric_acid: parseFloat(document.getElementById("bt-uric").value) || 0,
         bun: parseFloat(document.getElementById("bt-bun").value) || 0,
-        creatinine: parseFloat(document.getElementById("bt-creatinine").value) || 0
+        creatinine: parseFloat(document.getElementById("bt-creatinine").value) || 0,
+        test_date: document.getElementById("bt-test-date").value,
+        source: "manual",
+        fasting_hours: parseFloat(document.getElementById("bt-fasting").value) || 0,
+        hba1c: parseFloat(document.getElementById("bt-hba1c").value) || 0,
+        egfr: parseFloat(document.getElementById("bt-egfr").value) || 0,
+        potassium: parseFloat(document.getElementById("bt-potassium").value) || 0,
+        phosphorus: parseFloat(document.getElementById("bt-phosphorus").value) || 0,
+        ast: parseFloat(document.getElementById("bt-ast").value) || 0,
+        alt: parseFloat(document.getElementById("bt-alt").value) || 0,
+        notes: document.getElementById("bt-notes").value.trim()
       };
       
       toggleConfirmBloodTestModal(false);
@@ -3207,6 +3506,13 @@
         document.getElementById("bt-uric").value = parseFloat(params.uric_acid) || "";
         document.getElementById("bt-bun").value = parseFloat(params.bun) || "";
         document.getElementById("bt-creatinine").value = parseFloat(params.creatinine) || "";
+        document.getElementById("bt-test-date").value = params.test_date || "";
+        document.getElementById("bt-hba1c").value = parseFloat(params.hba1c) || "";
+        document.getElementById("bt-egfr").value = parseFloat(params.egfr) || "";
+        document.getElementById("bt-potassium").value = parseFloat(params.potassium) || "";
+        document.getElementById("bt-phosphorus").value = parseFloat(params.phosphorus) || "";
+        document.getElementById("bt-ast").value = parseFloat(params.ast) || "";
+        document.getElementById("bt-alt").value = parseFloat(params.alt) || "";
         
         toggleConfirmBloodTestModal(true);
         
