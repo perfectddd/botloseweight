@@ -1078,7 +1078,7 @@ function getLatestBloodTest(lineUserId) {
       wbc: latestLog.wbc || 0,
       platelets: latestLog.platelets || 0,
       notes: latestLog.notes || "",
-      date: Utilities.formatDate(new Date(latestLog.timestamp), Session.getScriptTimeZone(), "dd MMM yyyy")
+      date: Utilities.formatDate(parseSafeDate(latestLog.timestamp) || new Date(), "GMT+7", "dd MMM yyyy")
     };
   }
   return null;

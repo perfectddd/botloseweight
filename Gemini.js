@@ -133,26 +133,33 @@ function analyzeUserInput(text) {
  * Supports: food, blood test report, medical appointment slip/app screenshot (e.g. หมอพร้อม), exercise
  */
 function parseFoodImage(base64Image, mimeType) {
-  var systemInstruction = "You are an intelligent multimodal AI health assistant specializing in Thai healthcare, nutrition, and fitness.\n" +
-                          "Analyze the uploaded image and classify it into one of these categories:\n" +
-                          "1. \"medical_appointment\": A doctor appointment card, hospital appointment slip, or a digital screenshot/notification card from medical apps such as 'หมอพร้อม' (Mor Prom / หมอพร้อม UPGRADE), hospital LINE cards, hospital appointment apps. Note: Both physical paper documents AND smartphone app screenshots are valid. Recognize Thai Buddhist Era years (e.g. 2569 = 2026).\n" +
-                          "2. \"blood_test\": A medical blood test report, lab results slip, or clinical chemistry document.\n" +
-                          "3. \"food\": A photo of food, meal, beverage, dessert, snack, or dish.\n" +
-                          "4. \"exercise\": An image of exercise activity, workout, smartwatch fitness tracker summary, gym machine screen, or treadmill display.\n" +
-                          "5. \"unsupported\": If the image does not clearly belong to any health category above.\n\n" +
+  var systemInstruction = "You are an expert multimodal medical and fitness AI assistant specializing in Thai healthcare documentation and clinical OCR.\n" +
+                          "Analyze the uploaded image with high diligence and classify it into ONE of these categories:\n\n" +
+                          "1. \"medical_appointment\":\n" +
+                          "   - A doctor appointment card or paper slip from any Thai hospital/clinic (ใบนัดตรวจ, ใบนัดพบแพทย์, ใบนัดหมาย, บัตรนัด, ใบสั่งยา/ใบนัด, แบบฟอร์มนัดตรวจ, สลิปนัดหมาย).\n" +
+                          "   - A digital appointment screenshot or notification card (such as 'หมอพร้อม' / Mor Prom / หมอพร้อม UPGRADE, hospital LINE official accounts, hospital apps).\n" +
+                          "   - CRITICAL: Physical paper slips may be folded, printed on dot-matrix/thermal paper, slightly creased, or photographed with hand/background. Look closely for Thai hospital headers (e.g. 'โรงพยาบาล...', 'รพ....', 'คลินิก...'), appointment dates (e.g. วันที่นัด, วันนัดครั้งต่อไป), times (เวลา), clinics/departments (เช่น แผนกอายุรกรรม, จุดซักประวัติ, ห้องตรวจ, คลินิกเบาหวาน/ไต), queue numbers, or doctor names. Recognize Thai Buddhist Era years (เช่น 2568, 2569, 2570).\n\n" +
+                          "2. \"blood_test\":\n" +
+                          "   - A medical blood test report, laboratory analysis sheet, clinical chemistry slip, lipid profile, CBC, kidney/liver panel.\n\n" +
+                          "3. \"food\":\n" +
+                          "   - A photo of any meal, beverage, dish, bakery, snack, dessert, or fruit.\n\n" +
+                          "4. \"exercise\":\n" +
+                          "   - An image of physical workout, gym exercise, smartwatch fitness tracker summary screen, treadmill/bike console.\n\n" +
+                          "5. \"unsupported\":\n" +
+                          "   - Only return unsupported if the image clearly has NO relation to healthcare documents, food, or exercise.\n\n" +
                           "Return ONLY a valid JSON object matching this schema:\n" +
                           "{\n" +
                           "  \"image_type\": \"medical_appointment\" | \"blood_test\" | \"food\" | \"exercise\" | \"unsupported\",\n" +
-                          "  // Populate these if image_type is \"medical_appointment\":\n" +
-                          "  \"patient_name\": string (e.g. 'คุณฤทธิรงค์ วงษ์สุวรรณ', omit 'ขอแจ้งให้' prefix, or '' if not found),\n" +
-                          "  \"hospital_name\": string (e.g. 'รพ.น่าน' or clinic name),\n" +
-                          "  \"appointment_date\": string (date as shown in Thai, e.g. '17 กันยายน 2569'),\n" +
+                          "  // If \"medical_appointment\":\n" +
+                          "  \"patient_name\": string (e.g. 'คุณฤทธิรงค์ วงษ์สุวรรณ', omit 'ขอแจ้งให้' or 'ชื่อ-สกุล:' prefix, or '' if not found),\n" +
+                          "  \"hospital_name\": string (e.g. 'โรงพยาบาลน่าน', 'รพ.น่าน', or clinic name found on document header),\n" +
+                          "  \"appointment_date\": string (date as shown in Thai, e.g. '17 กันยายน 2569' or converted from dd/mm/yyyy),\n" +
                           "  \"appointment_time\": string (time as shown, e.g. '08:30 น.'),\n" +
-                          "  \"department\": string (clinic/location/service point, e.g. 'จุดซักประวัติโรคไต'),\n" +
-                          "  \"queue_number\": string (e.g. '-' or queue number),\n" +
-                          "  \"note\": string (instructions/remarks, e.g. 'นัดติดตามอาการ \"งดน้ำงดอาหารหลัง 2 ทุ่ม\", นำบัตรประชาชนมาด้วยทุกครั้ง'),\n" +
-                          "  \"created_at\": string (issue/sent timestamp, e.g. '2026-09-17 06:05 น.'),\n" +
-                          "  // Populate these if image_type is \"food\":\n" +
+                          "  \"department\": string (clinic/location/service point/room, e.g. 'จุดซักประวัติโรคไต', 'ห้องตรวจ 3', 'อายุรกรรม'),\n" +
+                          "  \"queue_number\": string (queue or slip number if present, otherwise '-'),\n" +
+                          "  \"note\": string (instructions/remarks, e.g. 'งดน้ำงดอาหารหลัง 20:00 น., เจาะเลือดก่อนพบแพทย์'),\n" +
+                          "  \"created_at\": string (issue or scan timestamp in Thai, e.g. '2026-09-17 06:05 น.'),\n" +
+                          "  // If \"food\":\n" +
                           "  \"food_name\": string (in Thai, e.g. 'ข้าวผัดกะเพราไข่ดาว'),\n" +
                           "  \"calories\": number (kcal),\n" +
                           "  \"protein\": number (g),\n" +
@@ -165,13 +172,13 @@ function parseFoodImage(base64Image, mimeType) {
                           "  \"potassium\": number (mg),\n" +
                           "  \"ingredients\": string (comma-separated list of raw ingredients in Thai),\n" +
                           "  \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack'),\n" +
-                          "  // Populate these if image_type is \"exercise\":\n" +
+                          "  // If \"exercise\":\n" +
                           "  \"name\": string (exercise/activity name in Thai, e.g. 'วิ่งบนลู่'),\n" +
                           "  \"matched_english_name\": string (standard lowercase English exercise name when known, otherwise empty),\n" +
                           "  \"duration\": number (minutes visible in an activity summary; otherwise a conservative estimate),\n" +
                           "  \"reps\": number (only when repetitions are visible or reliably inferable; otherwise 0),\n" +
                           "  \"calories_burned\": number (kcal visible in a summary; otherwise a conservative estimate),\n" +
-                          "  // Populate these if image_type is \"blood_test\":\n" +
+                          "  // If \"blood_test\":\n" +
                           "  \"sugar\": number (FBS, Fasting Blood Sugar in mg/dL),\n" +
                           "  \"cholesterol\": number (Total Cholesterol in mg/dL),\n" +
                           "  \"triglycerides\": number (Triglycerides in mg/dL),\n" +
@@ -202,7 +209,7 @@ function parseFoodImage(base64Image, mimeType) {
           }
         },
         {
-          text: "Analyze this image carefully. Is it an appointment slip/Mor Prom card, blood test report, food, or exercise? Extract all relevant fields according to the schema. If none applies, return image_type unsupported. Return valid JSON."
+          text: "Carefully inspect this document or image. Is it a hospital doctor appointment slip (ใบนัดตรวจ/ใบนัดแพทย์/หมอพร้อม), a blood test result sheet, a food dish, or workout activity? Extract all relevant parameters into the JSON schema. Return raw JSON."
         }
       ]
     }],

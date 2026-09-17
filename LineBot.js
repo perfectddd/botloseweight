@@ -27,13 +27,54 @@ function getLiffUrl(lineUserId) {
 }
 
 /**
+ * Sends messages using LINE Reply API (Free, unlimited quota, immediate delivery)
+ */
+function replyMessage(replyToken, messages) {
+  var token = getLineAccessToken();
+  if (!token) {
+    Logger.log("LINE_CHANNEL_ACCESS_TOKEN is missing.");
+    return false;
+  }
+  if (!replyToken || replyToken === "test_reply_token" || replyToken === "") {
+    return false;
+  }
+
+  var url = "https://api.line.me/v2/bot/message/reply";
+  var payload = {
+    replyToken: replyToken,
+    messages: Array.isArray(messages) ? messages : [messages]
+  };
+
+  var options = {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: "Bearer " + token
+    },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  };
+
+  try {
+    var response = UrlFetchApp.fetch(url, options);
+    var status = response.getResponseCode();
+    var content = response.getContentText();
+    Logger.log("LINE Reply Response (" + status + "): " + content);
+    return status === 200;
+  } catch (err) {
+    Logger.log("LINE Reply Fetch Error: " + err.message);
+    return false;
+  }
+}
+
+/**
  * Sends messages directly to the user using the LINE Push API (avoids replyToken timeout)
  */
 function pushMessage(lineUserId, messages) {
   var token = getLineAccessToken();
   if (!token) {
     Logger.log("LINE_CHANNEL_ACCESS_TOKEN is missing.");
-    return;
+    return false;
   }
   
   var url = "https://api.line.me/v2/bot/message/push";
@@ -52,8 +93,30 @@ function pushMessage(lineUserId, messages) {
     muteHttpExceptions: true
   };
   
-  var response = UrlFetchApp.fetch(url, options);
-  Logger.log("LINE Push Response: " + response.getContentText());
+  try {
+    var response = UrlFetchApp.fetch(url, options);
+    var status = response.getResponseCode();
+    var content = response.getContentText();
+    Logger.log("LINE Push Response (" + status + "): " + content);
+    return status === 200;
+  } catch (err) {
+    Logger.log("LINE Push Fetch Error: " + err.message);
+    return false;
+  }
+}
+
+/**
+ * Sends message to LINE user: tries free Reply API first; falls back to Push API if needed
+ */
+function sendLineMessage(lineUserId, replyToken, messages) {
+  var sent = false;
+  if (replyToken) {
+    sent = replyMessage(replyToken, messages);
+  }
+  if (!sent && lineUserId && lineUserId !== "unknown") {
+    sent = pushMessage(lineUserId, messages);
+  }
+  return sent;
 }
 
 /**
@@ -122,19 +185,22 @@ function buildFlexProgressBar(percentage, activeColor) {
 /**
  * Formats and sends a rich LINE Flex Message for Food Log
  */
-function sendFlexFoodLog(lineUserId, foodData, summary) {
+function sendFlexFoodLog(lineUserId, foodData, summary, replyToken) {
   var liffUrl = getLiffUrl(lineUserId);
   var mealName = translateMeal(foodData.meal_type || "snack");
   
   var remainingText = "";
-  var isOver = summary.nutrition.remaining < 0;
+  var isOver = summary && summary.nutrition && summary.nutrition.remaining < 0;
+  var remainingVal = (summary && summary.nutrition && summary.nutrition.remaining !== undefined) ? summary.nutrition.remaining : 0;
   if (!isOver) {
-    remainingText = "ทานได้อีก " + summary.nutrition.remaining + " kcal";
+    remainingText = "ทานได้อีก " + remainingVal + " kcal";
   } else {
-    remainingText = "เกินเป้าหมาย " + Math.abs(summary.nutrition.remaining) + " kcal ⚠️";
+    remainingText = "เกินเป้าหมาย " + Math.abs(remainingVal) + " kcal ⚠️";
   }
   
-  var calPercent = Math.round((summary.nutrition.net / (summary.nutrition.target || 2000)) * 100);
+  var netCal = (summary && summary.nutrition && summary.nutrition.net) || foodData.calories || 0;
+  var targetCal = (summary && summary.nutrition && summary.nutrition.target) || 2000;
+  var calPercent = Math.round((netCal / targetCal) * 100);
   var progressColor = isOver ? "#EF4444" : "#14B8A6";
   
   var flexMessage = {
@@ -296,7 +362,7 @@ function sendFlexFoodLog(lineUserId, foodData, summary) {
                 justifyContent: "space-between",
                 contents: [
                   { type: "text", text: "📊 แคลอรีรวมวันนี้", size: "xs", color: "#64748B" },
-                  { type: "text", text: summary.nutrition.net + " / " + summary.nutrition.target + " kcal", size: "xs", weight: "bold", color: "#1E293B" }
+                  { type: "text", text: netCal + " / " + targetCal + " kcal", size: "xs", weight: "bold", color: "#1E293B" }
                 ]
               },
               buildFlexProgressBar(calPercent, progressColor),
@@ -333,29 +399,30 @@ function sendFlexFoodLog(lineUserId, foodData, summary) {
     }
   };
 
-  try {
-    pushMessage(lineUserId, flexMessage);
-  } catch (err) {
-    Logger.log("Failed to push Food Flex Message, falling back to text: " + err.message);
-    // Fallback to text
-    var messageText = "🍽️ บันทึกอาหารสำเร็จ!\n\n" +
+  var delivered = sendLineMessage(lineUserId, replyToken, flexMessage);
+  if (!delivered) {
+    Logger.log("sendFlexFoodLog delivery failed or had error, sending fallback text");
+    var fallbackText = "🍽️ บันทึกอาหารสำเร็จ!\n\n" +
                       "• เมนู: " + foodData.food_name + "\n" +
                       "• พลังงาน: +" + foodData.calories + " kcal (" + mealName + ")\n" +
                       "• สารอาหาร: P " + (foodData.protein || 0) + "g | C " + (foodData.carbs || 0) + "g | F " + (foodData.fat || 0) + "g\n" +
-                      "• แคลอรีวันนี้: " + summary.nutrition.net + " / " + summary.nutrition.target + " kcal (" + remainingText + ")\n\n" +
+                      "• แคลอรีวันนี้: " + netCal + " / " + targetCal + " kcal (" + remainingText + ")\n\n" +
                       "🔗 แดชบอร์ด: " + liffUrl;
-    pushMessage(lineUserId, { type: "text", text: messageText });
+    pushMessage(lineUserId, { type: "text", text: fallbackText });
   }
 }
 
 /**
  * Formats Plain Text Message for Weight Log
  */
-function sendFlexWeightLog(lineUserId, weight, summary) {
+function sendFlexWeightLog(lineUserId, weight, summary, replyToken) {
   var liffUrl = getLiffUrl(lineUserId);
-  var user = summary.user;
-  var progress = user.startingWeight - user.currentWeight;
-  var remaining = user.currentWeight - user.targetWeight;
+  var user = summary ? summary.user : {};
+  var startingWeight = (user && user.startingWeight) || weight;
+  var currentWeight = (user && user.currentWeight) || weight;
+  var targetWeight = (user && user.targetWeight) || 0;
+  var progress = startingWeight - currentWeight;
+  var remaining = targetWeight > 0 ? (currentWeight - targetWeight) : 0;
   
   var progressText = "";
   if (progress > 0) {
@@ -367,24 +434,28 @@ function sendFlexWeightLog(lineUserId, weight, summary) {
   }
   
   var statusText = "";
-  if (remaining > 0) {
-    statusText = "อีก " + remaining.toFixed(1) + " kg จะถึงเป้าหมาย (" + user.targetWeight + " kg)";
-  } else if (remaining === 0) {
-    statusText = "ถึงน้ำหนักเป้าหมายแล้ว! เก่งมาก 🎉";
+  if (targetWeight > 0) {
+    if (remaining > 0) {
+      statusText = "อีก " + remaining.toFixed(1) + " kg จะถึงเป้าหมาย (" + targetWeight + " kg)";
+    } else if (remaining === 0) {
+      statusText = "ถึงน้ำหนักเป้าหมายแล้ว! เก่งมาก 🎉";
+    } else {
+      statusText = "เกินเป้าหมายไปแล้ว " + Math.abs(remaining).toFixed(1) + " kg! 👍";
+    }
   } else {
-    statusText = "เกินเป้าหมายไปแล้ว " + Math.abs(remaining).toFixed(1) + " kg! 👍";
+    statusText = "ยังไม่ได้ตั้งเป้าหมายน้ำหนัก";
   }
 
   var messageText = "⚖️ บันทึกน้ำหนักสำเร็จ!\n\n" +
                     "• น้ำหนักวันนี้: " + weight + " kg\n" +
                     "• สถานะ: " + progressText + "\n\n" +
                     "📊 เป้าหมายการลดน้ำหนัก:\n" +
-                    "• เริ่มต้น: " + user.startingWeight + " kg\n" +
-                    "• เป้าหมาย: " + user.targetWeight + " kg\n" +
+                    "• เริ่มต้น: " + startingWeight + " kg\n" +
+                    "• เป้าหมาย: " + (targetWeight > 0 ? targetWeight + " kg" : "ไม่ระบุ") + "\n" +
                     "• คงเหลือ: " + statusText + "\n\n" +
                     "🔗 ดูประวัติน้ำหนัก:\n" + liffUrl;
 
-  pushMessage(lineUserId, {
+  sendLineMessage(lineUserId, replyToken, {
     type: "text",
     text: messageText
   });
@@ -393,7 +464,7 @@ function sendFlexWeightLog(lineUserId, weight, summary) {
 /**
  * Formats Plain Text Message for Exercise Log
  */
-function sendFlexExerciseLog(lineUserId, exerciseData, summary) {
+function sendFlexExerciseLog(lineUserId, exerciseData, summary, replyToken) {
   var liffUrl = getLiffUrl(lineUserId);
   
   var detailText = "";
@@ -403,14 +474,19 @@ function sendFlexExerciseLog(lineUserId, exerciseData, summary) {
     detailText = "• ระยะเวลา: " + (exerciseData.duration || 0) + " นาที\n";
   }
   
+  var consumed = (summary && summary.nutrition && summary.nutrition.consumed) || 0;
+  var burned = (summary && summary.nutrition && summary.nutrition.burned) || exerciseData.calories || 0;
+  var net = (summary && summary.nutrition && summary.nutrition.net) || 0;
+  var target = (summary && summary.nutrition && summary.nutrition.target) || 2000;
+
   var messageText = "🏃 บันทึกการออกกำลังกายสำเร็จ!\n\n" +
                     "• กิจกรรม: " + exerciseData.name + "\n" +
                     detailText +
                     "• เผาผลาญ: -" + exerciseData.calories + " kcal\n\n" +
                     "📊 สรุปพลังงานวันนี้:\n" +
-                    "• ทานวันนี้: " + summary.nutrition.consumed + " kcal\n" +
-                    "• เบิร์นออกวันนี้: -" + summary.nutrition.burned + " kcal\n" +
-                    "• แคลอรีสุทธิ (Net): " + summary.nutrition.net + " / " + summary.nutrition.target + " kcal\n\n" +
+                    "• ทานวันนี้: " + consumed + " kcal\n" +
+                    "• เบิร์นออกวันนี้: -" + burned + " kcal\n" +
+                    "• แคลอรีสุทธิ (Net): " + net + " / " + target + " kcal\n\n" +
                     "🔗 ดูแดชบอร์ดสรุปผล:\n" + liffUrl;
 
   var messages = [
@@ -453,7 +529,7 @@ function sendFlexExerciseLog(lineUserId, exerciseData, summary) {
     }
   }
 
-  pushMessage(lineUserId, messages);
+  sendLineMessage(lineUserId, replyToken, messages);
 }
 
 function translateMeal(meal) {
@@ -469,7 +545,10 @@ function translateMeal(meal) {
 /**
  * Sends a rich LINE Flex Message for Medical Appointment confirmation with Approve/Cancel buttons
  */
-function sendFlexAppointmentLog(lineUserId, appointmentData, token) {
+/**
+ * Sends a rich LINE Flex Message for Medical Appointment confirmation with Approve/Cancel buttons
+ */
+function sendFlexAppointmentLog(lineUserId, appointmentData, token, replyToken) {
   var patientName = appointmentData.patient_name || "";
   var hospitalName = appointmentData.hospital_name || "โรงพยาบาล";
   var greeting = "ขอแจ้งให้" + (patientName ? patientName : "คุณ") + "\nทราบคุณมีนัดที่ " + hospitalName + "\nขอให้มาตามนัดด้วยนะคะ";
@@ -642,10 +721,8 @@ function sendFlexAppointmentLog(lineUserId, appointmentData, token) {
     }
   };
 
-  try {
-    pushMessage(lineUserId, flexMessage);
-  } catch (err) {
-    Logger.log("Error pushing Appointment Flex Message: " + err.message);
+  var delivered = sendLineMessage(lineUserId, replyToken, flexMessage);
+  if (!delivered) {
     var textFallback = "🩺 พบใบนัดหมายแพทย์:\n\n" +
                        "• โรงพยาบาล: " + hospitalName + "\n" +
                        "• วันที่: " + (appointmentData.appointment_date || "-") + "\n" +
@@ -660,7 +737,7 @@ function sendFlexAppointmentLog(lineUserId, appointmentData, token) {
 /**
  * Sends a rich LINE Flex Message for Blood Test scanning results with Approve/Cancel buttons
  */
-function sendFlexBloodTestLog(lineUserId, bloodData, token) {
+function sendFlexBloodTestLog(lineUserId, bloodData, token, replyToken) {
   var liffUrl = getLiffUrl(lineUserId);
   
   var flexMessage = {
@@ -804,10 +881,8 @@ function sendFlexBloodTestLog(lineUserId, bloodData, token) {
     }
   };
 
-  try {
-    pushMessage(lineUserId, flexMessage);
-  } catch (err) {
-    Logger.log("Error pushing Blood Test Flex Message: " + err.message);
+  var delivered = sendLineMessage(lineUserId, replyToken, flexMessage);
+  if (!delivered) {
     var messageText = "🩸 สแกนผลตรวจเลือดสำเร็จ!\n\n" +
                       "• FBS: " + (bloodData.sugar || 0) + " mg/dL\n" +
                       "• Cholesterol: " + (bloodData.cholesterol || 0) + " mg/dL\n" +

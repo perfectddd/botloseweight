@@ -78,6 +78,7 @@ function createControllerContext(imageResult) {
     sendFlexFoodLog() {},
     sendFlexBloodTestLog() {},
     pushMessage: (...args) => calls.push.push(args),
+    sendLineMessage: (...args) => calls.push.push(args),
     logErrorToSheet() {},
     ensureUserRegistered() {},
     analyzeCustomMeal: () => ({

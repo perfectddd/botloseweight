@@ -108,6 +108,7 @@ function doPost(e) {
     for (var i = 0; i < events.length; i++) {
       var event = events[i];
       lineUserId = (event.source && event.source.userId) ? event.source.userId : "unknown";
+      var replyToken = event.replyToken || "";
       
       // Handle message and postback events
       if (event.type === "message") {
@@ -117,19 +118,19 @@ function doPost(e) {
         var message = event.message;
         
         if (message.type === "text") {
-          handleTextMessage(lineUserId, message.text);
+          handleTextMessage(lineUserId, message.text, replyToken);
         } else if (message.type === "image") {
-          handleImageMessage(lineUserId, message.id);
+          handleImageMessage(lineUserId, message.id, replyToken);
         } else {
           // Unsupported message type reply
-          pushMessage(lineUserId, {
+          sendLineMessage(lineUserId, replyToken, {
             type: "text",
             text: "สวัสดีครับ! บอทรองรับข้อความสำหรับบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย และรูปอาหาร รูป workout หรือผลตรวจเลือดครับ 🍽️🏃"
           });
         }
       } else if (event.type === "postback") {
         ensureUserRegistered(lineUserId);
-        handlePostbackEvent(lineUserId, event.postback ? event.postback.data : "");
+        handlePostbackEvent(lineUserId, event.postback ? event.postback.data : "", replyToken);
       }
     }
   } catch (err) {
@@ -206,13 +207,13 @@ function getLineUserProfile(lineUserId) {
 /**
  * Route text inputs: Classifies user message and performs appropriate logging
  */
-function handleTextMessage(lineUserId, text) {
+function handleTextMessage(lineUserId, text, replyToken) {
   var trimmed = text.trim().toLowerCase();
   
   // Custom dashboard trigger command
   if (trimmed === "dashboard" || trimmed === "แดชบอร์ด" || trimmed === "สรุป" || trimmed === "รายงาน") {
     var liffUrl = getLiffUrl(lineUserId);
-    pushMessage(lineUserId, {
+    sendLineMessage(lineUserId, replyToken, {
       type: "text",
       text: "📊 รายงานสุขภาพของคุณ\n\nท่านสามารถเปิดดูประวัติแคลอรี สารอาหารหลัก และความคืบหน้าการลดน้ำหนักได้ที่ลิงก์ด้านล่างนี้เลยครับ:\n" + liffUrl
     });
@@ -226,8 +227,13 @@ function handleTextMessage(lineUserId, text) {
     // Log weight
     var weight = result.weight;
     logWeight(lineUserId, weight);
-    var summary = getDailySummary(lineUserId);
-    sendFlexWeightLog(lineUserId, weight, summary);
+    var summary = null;
+    try {
+      summary = getDailySummary(lineUserId);
+    } catch (e) {
+      Logger.log("getDailySummary error after logWeight: " + e.message);
+    }
+    sendFlexWeightLog(lineUserId, weight, summary, replyToken);
     
   } else if (result.type === "exercise") {
     // Log exercise
@@ -239,8 +245,13 @@ function handleTextMessage(lineUserId, text) {
       matched_english_name: result.matched_english_name || ""
     };
     logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "manual");
-    var summary = getDailySummary(lineUserId);
-    sendFlexExerciseLog(lineUserId, exData, summary);
+    var summary = null;
+    try {
+      summary = getDailySummary(lineUserId);
+    } catch (e) {
+      Logger.log("getDailySummary error after logExercise: " + e.message);
+    }
+    sendFlexExerciseLog(lineUserId, exData, summary, replyToken);
     
   } else {
     // Log food
@@ -274,15 +285,20 @@ function handleTextMessage(lineUserId, text) {
       foodData.phosphorus,
       foodData.potassium
     );
-    var summary = getDailySummary(lineUserId);
-    sendFlexFoodLog(lineUserId, foodData, summary);
+    var summary = null;
+    try {
+      summary = getDailySummary(lineUserId);
+    } catch (e) {
+      Logger.log("getDailySummary error after logFood: " + e.message);
+    }
+    sendFlexFoodLog(lineUserId, foodData, summary, replyToken);
   }
 }
 
 /**
  * Downloads image from LINE, parses with Gemini AI, and routes appropriately
  */
-function handleImageMessage(lineUserId, messageId) {
+function handleImageMessage(lineUserId, messageId, replyToken) {
   try {
     // 1. Download image content in Base64 from LINE API
     var imageData = getLineContentBase64(messageId);
@@ -296,7 +312,7 @@ function handleImageMessage(lineUserId, messageId) {
       CacheService.getScriptCache().put("pending_apt_" + token, JSON.stringify(analysisResult), 21600);
       
       // Send interactive Flex Message with Approve / Cancel buttons
-      sendFlexAppointmentLog(lineUserId, analysisResult, token);
+      sendFlexAppointmentLog(lineUserId, analysisResult, token, replyToken);
       
     } else if (analysisResult.image_type === "blood_test") {
       // Generate temporary token and store in cache for 6 hours
@@ -304,7 +320,7 @@ function handleImageMessage(lineUserId, messageId) {
       CacheService.getScriptCache().put("pending_bt_" + token, JSON.stringify(analysisResult), 21600);
       
       // Send interactive Flex Message with Approve / Cancel buttons
-      sendFlexBloodTestLog(lineUserId, analysisResult, token);
+      sendFlexBloodTestLog(lineUserId, analysisResult, token, replyToken);
       
     } else if (analysisResult.image_type === "exercise") {
       var exerciseData = {
@@ -323,8 +339,13 @@ function handleImageMessage(lineUserId, messageId) {
         "image",
         "line_message_image_" + messageId
       );
-      var exerciseSummary = getDailySummary(lineUserId);
-      sendFlexExerciseLog(lineUserId, exerciseData, exerciseSummary);
+      var exerciseSummary = null;
+      try {
+        exerciseSummary = getDailySummary(lineUserId);
+      } catch (e) {
+        Logger.log("getDailySummary error in image exercise: " + e.message);
+      }
+      sendFlexExerciseLog(lineUserId, exerciseData, exerciseSummary, replyToken);
       
     } else if (analysisResult.image_type === "food") {
       // Log food item to Sheet
@@ -360,12 +381,17 @@ function handleImageMessage(lineUserId, messageId) {
       );
       
       // Send rich summary Flex Message
-      var summary = getDailySummary(lineUserId);
-      sendFlexFoodLog(lineUserId, foodData, summary);
+      var summary = null;
+      try {
+        summary = getDailySummary(lineUserId);
+      } catch (e) {
+        Logger.log("getDailySummary error in image food: " + e.message);
+      }
+      sendFlexFoodLog(lineUserId, foodData, summary, replyToken);
       
     } else {
       // Unknown or non-health image
-      pushMessage(lineUserId, {
+      sendLineMessage(lineUserId, replyToken, {
         type: "text",
         text: "📷 บอทยังไม่พบข้อมูลอาหาร การออกกำลังกาย ผลตรวจเลือด หรือใบนัดแพทย์ในภาพนี้ครับ\n\n" +
               "💡 คำแนะนำ:\n" +
@@ -379,7 +405,7 @@ function handleImageMessage(lineUserId, messageId) {
   } catch (e) {
     Logger.log("handleImageMessage Error: " + e.message);
     logErrorToSheet("handleImageMessage", lineUserId, e, "messageId: " + messageId);
-    pushMessage(lineUserId, {
+    sendLineMessage(lineUserId, replyToken, {
       type: "text",
       text: "❌ ขออภัยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่ หรือพิมพ์รายละเอียดอาหาร/การออกกำลังกายแทนครับ"
     });
@@ -389,7 +415,7 @@ function handleImageMessage(lineUserId, messageId) {
 /**
  * Handles LINE postback events (Approve / Cancel directly from LINE chat)
  */
-function handlePostbackEvent(lineUserId, postbackData) {
+function handlePostbackEvent(lineUserId, postbackData, replyToken) {
   try {
     if (!postbackData) return;
     
@@ -409,7 +435,7 @@ function handlePostbackEvent(lineUserId, postbackData) {
     if (action === "approve_appointment") {
       var cached = token ? CacheService.getScriptCache().get("pending_apt_" + token) : null;
       if (!cached) {
-        pushMessage(lineUserId, {
+        sendLineMessage(lineUserId, replyToken, {
           type: "text",
           text: "⚠️ ใบนัดหมายนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ (หากต้องการบันทึกใหม่โปรดส่งภาพอีกครั้งครับ)"
         });
@@ -420,7 +446,7 @@ function handlePostbackEvent(lineUserId, postbackData) {
       logAppointment(lineUserId, aptData);
       CacheService.getScriptCache().remove("pending_apt_" + token);
       
-      pushMessage(lineUserId, {
+      sendLineMessage(lineUserId, replyToken, {
         type: "text",
         text: "✅ บันทึกข้อมูลใบนัดหมายแพทย์สำเร็จแล้วครับ!\n\n" +
               "🏥 สถานพยาบาล: " + (aptData.hospital_name || "-") + "\n" +
@@ -428,56 +454,69 @@ function handlePostbackEvent(lineUserId, postbackData) {
               "⏰ เวลา: " + (aptData.appointment_time || "-") + "\n" +
               "📍 แผนก/จุดตรวจ: " + (aptData.department || "-") + "\n" +
               "📝 หมายเหตุ: " + (aptData.note || "ไม่มี") + "\n\n" +
-              "ระบบบันทึกข้อมูลเข้าสู่ฐานข้อมูลเรียบร้อยแล้ว ไม่ต้องเข้า LIFF เพิ่มเติมครับ 🩺"
+              "คุณสามารถตรวจสอบใบนัดหมายทั้งหมดได้ในหน้า Dashboard ครับ"
       });
       
     } else if (action === "cancel_appointment") {
-      if (token) {
-        CacheService.getScriptCache().remove("pending_apt_" + token);
-      }
-      pushMessage(lineUserId, {
+      if (token) CacheService.getScriptCache().remove("pending_apt_" + token);
+      sendLineMessage(lineUserId, replyToken, {
         type: "text",
-        text: "❌ ยกเลิกการบันทึกใบนัดหมายแพทย์เรียบร้อยแล้วครับ หากต้องการบันทึกใหม่สามารถส่งภาพเข้ามาได้ตลอดเวลาครับ"
+        text: "❌ ยกเลิกการบันทึกใบนัดหมายแพทย์เรียบร้อยแล้วครับ"
       });
       
     } else if (action === "approve_blood_test") {
-      var cached = token ? CacheService.getScriptCache().get("pending_bt_" + token) : null;
-      if (!cached) {
-        pushMessage(lineUserId, {
+      var cachedBt = token ? CacheService.getScriptCache().get("pending_bt_" + token) : null;
+      if (!cachedBt) {
+        sendLineMessage(lineUserId, replyToken, {
           type: "text",
-          text: "⚠️ ผลตรวจเลือดนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ"
+          text: "⚠️ ข้อมูลผลตรวจเลือดนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ"
         });
         return;
       }
       
-      var btData = JSON.parse(cached);
-      logBloodTest(lineUserId, btData);
+      var btData = JSON.parse(cachedBt);
+      logBloodTest(
+        lineUserId,
+        btData.sugar || 0,
+        btData.cholesterol || 0,
+        btData.triglycerides || 0,
+        btData.hdl || 0,
+        btData.ldl || 0,
+        btData.uric_acid || 0,
+        btData.bun || 0,
+        btData.creatinine || 0,
+        btData.test_date || "",
+        "image_scan",
+        0,
+        btData.hba1c || 0,
+        btData.egfr || 0,
+        btData.potassium || 0,
+        btData.phosphorus || 0,
+        btData.ast || 0,
+        btData.alt || 0,
+        btData.hemoglobin || 0,
+        btData.wbc || 0,
+        btData.platelets || 0,
+        "บันทึกผ่านการสแกนภาพใบผลตรวจ"
+      );
       CacheService.getScriptCache().remove("pending_bt_" + token);
       
-      pushMessage(lineUserId, {
+      sendLineMessage(lineUserId, replyToken, {
         type: "text",
-        text: "✅ บันทึกผลตรวจเลือดลงในระบบเรียบร้อยแล้วครับ!\n\n" +
-              "• FBS: " + (btData.sugar || 0) + " mg/dL\n" +
-              "• Total Cholesterol: " + (btData.cholesterol || 0) + " mg/dL\n" +
-              "• Triglycerides: " + (btData.triglycerides || 0) + " mg/dL\n" +
-              "• HDL: " + (btData.hdl || 0) + " mg/dL | LDL: " + (btData.ldl || 0) + " mg/dL\n\n" +
-              "ระบบบันทึกข้อมูลสำเร็จเรียบร้อย ท่านสามารถสอบถามคำแนะนำการดูแลสุขภาพและโภชนาการกับโค้ชบอทได้เลยครับ 🩸"
+        text: "✅ บันทึกข้อมูลผลการตรวจเลือดเข้าสู่ระบบเรียบร้อยแล้วครับ!\n\nระบบจะนำค่าเคมีเหล่านี้ไปประมวลผลคำแนะนำทางโภชนาการสำหรับคุณโดยอัตโนมัติครับ"
       });
       
     } else if (action === "cancel_blood_test") {
-      if (token) {
-        CacheService.getScriptCache().remove("pending_bt_" + token);
-      }
-      pushMessage(lineUserId, {
+      if (token) CacheService.getScriptCache().remove("pending_bt_" + token);
+      sendLineMessage(lineUserId, replyToken, {
         type: "text",
         text: "❌ ยกเลิกการบันทึกผลตรวจเลือดเรียบร้อยแล้วครับ"
       });
     }
-    
   } catch (err) {
     Logger.log("handlePostbackEvent Error: " + err.message);
     logErrorToSheet("handlePostbackEvent", lineUserId, err, postbackData);
-    pushMessage(lineUserId, {
+    sendLineMessage(lineUserId, replyToken, {
       type: "text",
       text: "❌ เกิดข้อผิดพลาดในการประมวลผลคำสั่ง: " + err.message
     });
