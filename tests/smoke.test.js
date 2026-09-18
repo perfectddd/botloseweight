@@ -160,11 +160,52 @@ function testSendLineMessagePreservesQuota() {
   assert.equal(calls.push.length, 1);
 }
 
+function testSendFlexFoodLogSchema() {
+  let sentMessage = null;
+  const context = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => "LIFF_123" }) },
+    Logger: { log() {} },
+    console
+  };
+  load("LineBot.js", context);
+  context.sendLineMessage = (userId, replyToken, message) => {
+    sentMessage = message;
+    return true;
+  };
+
+  context.sendFlexFoodLog(
+    "U123",
+    { food_name: "ข้าวมันไก่", calories: 500, meal_type: "lunch", protein: 25, carbs: 60, fat: 15 },
+    { nutrition: { net: 1000, target: 2000, remaining: 1000 } },
+    "reply_token_123"
+  );
+
+  assert.ok(sentMessage, "sendFlexFoodLog must dispatch a message");
+  assert.equal(sentMessage.type, "flex");
+  assert.equal(sentMessage.contents.type, "bubble");
+
+  // Validate recursive structure: must NOT have 'children', and every box must have non-empty 'contents'
+  function validateNode(node, path) {
+    assert.equal(node.hasOwnProperty("children"), false, "Node at " + path + " must not have 'children'");
+    if (node.type === "box") {
+      assert.ok(Array.isArray(node.contents), "Box at " + path + " must have array 'contents'");
+      assert.ok(node.contents.length > 0, "Box at " + path + " must not have empty 'contents'");
+      node.contents.forEach((child, idx) => validateNode(child, path + ".contents[" + idx + "]"));
+    }
+  }
+
+  validateNode(sentMessage.contents.header, "header");
+  validateNode(sentMessage.contents.body, "body");
+  validateNode(sentMessage.contents.footer, "footer");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
 testUnsupportedImageDoesNotCreateLog();
 testCustomMealLogging();
 testSendLineMessagePreservesQuota();
-console.log("Smoke tests passed (6/6)");
+testSendFlexFoodLogSchema();
+console.log("Smoke tests passed (7/7)");
+
 

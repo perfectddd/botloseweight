@@ -177,6 +177,7 @@ function getLineContentBase64(messageId) {
 function buildFlexProgressBar(percentage, activeColor) {
   var cappedPercent = Math.min(100, Math.max(0, percentage));
   var color = activeColor || "#00b900"; // emerald
+  var widthPercent = Math.max(2, cappedPercent) + "%";
   
   return {
     type: "box",
@@ -185,14 +186,19 @@ function buildFlexProgressBar(percentage, activeColor) {
     height: "10px",
     cornerRadius: "5px",
     margin: "md",
-    children: [
+    contents: [
       {
         type: "box",
         layout: "vertical",
         backgroundColor: color,
         height: "10px",
-        width: cappedPercent + "%",
-        cornerRadius: "5px"
+        width: widthPercent,
+        cornerRadius: "5px",
+        contents: [
+          {
+            type: "filler"
+          }
+        ]
       }
     ]
   };
