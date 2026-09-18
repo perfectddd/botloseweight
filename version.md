@@ -1,8 +1,13 @@
-# Version 56
+# Version 56 (Apps Script Version @67)
 
 วันที่บันทึก: 18 กันยายน 2026
 
+Deployment ID: `AKfycbyzGCyc6GxgbSWiz1UBNurnaJlKZXZOKfIACuqDW1bpyEzbI229hT7B9MXPtZTPS14Q`
+
+Web App URL: https://script.google.com/macros/s/AKfycbyzGCyc6GxgbSWiz1UBNurnaJlKZXZOKfIACuqDW1bpyEzbI229hT7B9MXPtZTPS14Q/exec
+
 ## สิ่งที่ดำเนินการ
+
 
 - ปรับปรุงระบบการส่งข้อความ LINE ให้ใช้ Reply Message เป็นหลัก 100% ฟรี เพื่อรักษาโควตา Push Message รายเดือน
 - แก้ไข `sendLineMessage()` ให้ใช้ Reply API เมื่อมี replyToken และปิดการ Fallback ไปยัง Push API โดยอัตโนมัติ เพื่อป้องกันการสูญเสียโควตารายเดือนโดยไม่ตั้งใจ
