@@ -1,3 +1,4 @@
 tests/**
 .git/**
 .codex/**
+*.md

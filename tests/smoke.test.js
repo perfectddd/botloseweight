@@ -131,9 +131,40 @@ function testCustomMealLogging() {
   assert.match(calls.food[0][11], /เครื่องปรุง/);
 }
 
+function testSendLineMessagePreservesQuota() {
+  const calls = { reply: [], push: [] };
+  const context = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => "test_token" }) },
+    Logger: { log() {} },
+    console
+  };
+  load("LineBot.js", context);
+  context.replyMessage = (token, msg) => { calls.reply.push({ token, msg }); return true; };
+  context.pushMessage = (user, msg) => { calls.push.push({ user, msg }); return true; };
+
+  // 1. When replyToken is provided, it should call replyMessage and NOT pushMessage
+  const result1 = context.sendLineMessage("U123", "token_abc", { type: "text", text: "Hello" });
+  assert.equal(result1, true);
+  assert.equal(calls.reply.length, 1);
+  assert.equal(calls.push.length, 0);
+
+  // 2. When replyMessage fails and allowPushFallback is false, it should NOT burn push quota
+  context.replyMessage = () => false;
+  const result2 = context.sendLineMessage("U123", "token_abc", { type: "text", text: "Hello" });
+  assert.equal(result2, false);
+  assert.equal(calls.push.length, 0, "must not call pushMessage when reply fails unless explicitly allowed");
+
+  // 3. When replyToken is empty/omitted (e.g. proactive push), it should call pushMessage
+  const result3 = context.sendLineMessage("U123", "", { type: "text", text: "Alarm" });
+  assert.equal(result3, true);
+  assert.equal(calls.push.length, 1);
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
 testUnsupportedImageDoesNotCreateLog();
 testCustomMealLogging();
-console.log("Smoke tests passed (5/5)");
+testSendLineMessagePreservesQuota();
+console.log("Smoke tests passed (6/6)");
+

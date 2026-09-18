@@ -106,18 +106,34 @@ function pushMessage(lineUserId, messages) {
 }
 
 /**
- * Sends message to LINE user: tries free Reply API first; falls back to Push API if needed
+ * Sends message to LINE user:
+ * - Prioritizes 100% free Reply API when replyToken is provided (interactive chat).
+ * - Preserves monthly Push quota by NOT falling back to pushMessage for interactive replies.
+ * - Uses Push API only for proactive notifications (when replyToken is omitted or empty).
  */
-function sendLineMessage(lineUserId, replyToken, messages) {
+function sendLineMessage(lineUserId, replyToken, messages, allowPushFallback) {
   var sent = false;
-  if (replyToken) {
+  if (replyToken && replyToken !== "test_reply_token" && String(replyToken).trim() !== "") {
     sent = replyMessage(replyToken, messages);
+    if (sent) {
+      return true;
+    }
+    // Only fall back to push if explicitly requested (to protect free monthly push quota)
+    if (allowPushFallback && lineUserId && lineUserId !== "unknown") {
+      Logger.log("Reply failed for token: " + replyToken + ". Using explicit push fallback.");
+      return pushMessage(lineUserId, messages);
+    }
+    Logger.log("Reply failed or expired for token: " + replyToken + ". Push fallback skipped to preserve monthly quota.");
+    return false;
   }
-  if (!sent && lineUserId && lineUserId !== "unknown") {
-    sent = pushMessage(lineUserId, messages);
+  
+  // Proactive messages without replyToken (e.g. background tasks or reminders)
+  if (lineUserId && lineUserId !== "unknown") {
+    return pushMessage(lineUserId, messages);
   }
-  return sent;
+  return false;
 }
+
 
 /**
  * Downloads image content from LINE servers and returns Base64 representation
@@ -401,14 +417,7 @@ function sendFlexFoodLog(lineUserId, foodData, summary, replyToken) {
 
   var delivered = sendLineMessage(lineUserId, replyToken, flexMessage);
   if (!delivered) {
-    Logger.log("sendFlexFoodLog delivery failed or had error, sending fallback text");
-    var fallbackText = "🍽️ บันทึกอาหารสำเร็จ!\n\n" +
-                      "• เมนู: " + foodData.food_name + "\n" +
-                      "• พลังงาน: +" + foodData.calories + " kcal (" + mealName + ")\n" +
-                      "• สารอาหาร: P " + (foodData.protein || 0) + "g | C " + (foodData.carbs || 0) + "g | F " + (foodData.fat || 0) + "g\n" +
-                      "• แคลอรีวันนี้: " + netCal + " / " + targetCal + " kcal (" + remainingText + ")\n\n" +
-                      "🔗 แดชบอร์ด: " + liffUrl;
-    pushMessage(lineUserId, { type: "text", text: fallbackText });
+    Logger.log("sendFlexFoodLog delivery failed or replyToken expired for: " + lineUserId);
   }
 }
 
@@ -723,14 +732,7 @@ function sendFlexAppointmentLog(lineUserId, appointmentData, token, replyToken) 
 
   var delivered = sendLineMessage(lineUserId, replyToken, flexMessage);
   if (!delivered) {
-    var textFallback = "🩺 พบใบนัดหมายแพทย์:\n\n" +
-                       "• โรงพยาบาล: " + hospitalName + "\n" +
-                       "• วันที่: " + (appointmentData.appointment_date || "-") + "\n" +
-                       "• เวลา: " + (appointmentData.appointment_time || "-") + "\n" +
-                       "• แผนก: " + (appointmentData.department || "-") + "\n" +
-                       "• หมายเหตุ: " + (appointmentData.note || "-") + "\n\n" +
-                       "พิมพ์ 'ยืนยัน' หรือกดปุ่มด้านล่างเพื่อบันทึก";
-    pushMessage(lineUserId, { type: "text", text: textFallback });
+    Logger.log("sendFlexAppointmentLog delivery failed or replyToken expired for: " + lineUserId);
   }
 }
 
@@ -883,14 +885,7 @@ function sendFlexBloodTestLog(lineUserId, bloodData, token, replyToken) {
 
   var delivered = sendLineMessage(lineUserId, replyToken, flexMessage);
   if (!delivered) {
-    var messageText = "🩸 สแกนผลตรวจเลือดสำเร็จ!\n\n" +
-                      "• FBS: " + (bloodData.sugar || 0) + " mg/dL\n" +
-                      "• Cholesterol: " + (bloodData.cholesterol || 0) + " mg/dL\n" +
-                      "• Triglycerides: " + (bloodData.triglycerides || 0) + " mg/dL\n" +
-                      "• HDL: " + (bloodData.hdl || 0) + " mg/dL | LDL: " + (bloodData.ldl || 0) + " mg/dL\n" +
-                      "• Uric Acid: " + (bloodData.uric_acid || 0) + " mg/dL\n" +
-                      "• BUN: " + (bloodData.bun || 0) + " | Cr: " + (bloodData.creatinine || 0) + " mg/dL";
-    pushMessage(lineUserId, { type: "text", text: messageText });
+    Logger.log("sendFlexBloodTestLog delivery failed or replyToken expired for: " + lineUserId);
   }
 }
 

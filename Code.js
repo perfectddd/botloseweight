@@ -105,10 +105,12 @@ function doPost(e) {
       return ContentService.createTextOutput("OK");
     }
     
+    var latestReplyToken = "";
     for (var i = 0; i < events.length; i++) {
       var event = events[i];
       lineUserId = (event.source && event.source.userId) ? event.source.userId : "unknown";
       var replyToken = event.replyToken || "";
+      latestReplyToken = replyToken;
       
       // Handle message and postback events
       if (event.type === "message") {
@@ -137,15 +139,15 @@ function doPost(e) {
     Logger.log("doPost Error: " + err.message);
     logErrorToSheet("webhook_doPost", lineUserId, err, postDataString);
     
-    // Attempt to notify user via Push API
+    // Attempt to notify user via Reply API first to protect push quota
     if (lineUserId && lineUserId !== "unknown") {
       try {
-        pushMessage(lineUserId, {
+        sendLineMessage(lineUserId, latestReplyToken, {
           type: "text",
           text: "❌ เกิดข้อผิดพลาดของระบบ: " + err.message + "\n\nระบบได้บันทึกปัญหานี้แล้ว ทีมผู้ดูแลจะรีบดำเนินการแก้ไขให้โดยเร็วที่สุดครับ"
         });
-      } catch (pushErr) {
-        Logger.log("Failed to push error notification: " + pushErr.message);
+      } catch (notifyErr) {
+        Logger.log("Failed to send error notification: " + notifyErr.message);
       }
     }
   }

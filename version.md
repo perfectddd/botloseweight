@@ -1,4 +1,20 @@
+# Version 56
+
+วันที่บันทึก: 18 กันยายน 2026
+
+## สิ่งที่ดำเนินการ
+
+- ปรับปรุงระบบการส่งข้อความ LINE ให้ใช้ Reply Message เป็นหลัก 100% ฟรี เพื่อรักษาโควตา Push Message รายเดือน
+- แก้ไข `sendLineMessage()` ให้ใช้ Reply API เมื่อมี replyToken และปิดการ Fallback ไปยัง Push API โดยอัตโนมัติ เพื่อป้องกันการสูญเสียโควตารายเดือนโดยไม่ตั้งใจ
+- ปรับปรุง error handler ใน `doPost(e)` ให้ตอบกลับข้อผิดพลาดผ่าน replyToken แทนการยิง pushMessage โดยตรง
+- ตัด fallback `pushMessage` ซ้ำซ้อนใน `sendFlexFoodLog`, `sendFlexAppointmentLog`, และ `sendFlexBloodTestLog`
+- เพิ่มชุดทดสอบ `testSendLineMessagePreservesQuota()` ใน smoke tests (ผ่าน 6/6)
+- เพิ่มคอนฟิก `.clasp.json` และ `.claspignore` สำหรับการเชื่อมต่อ Apps Script
+
+---
+
 # Version 55
+
 
 วันที่บันทึก: 15 กรกฎาคม 2026
 
