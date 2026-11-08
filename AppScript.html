@@ -212,6 +212,7 @@
               { weight: 72.5, date: "08 Jun" }
             ],
             bloodPressure: buildMockBloodPressure(),
+            exerciseStats: (function() { mockExerciseLogs = buildMockExerciseLogs(); return summarizeExercise(mockExerciseLogs, Date.now()); })(),
             bloodTestHistory: buildMockLabHistory(),
             calorieHistory: [
               { date: "07 Jun", consumed: 1600, burned: 200, net: 1400 },
@@ -431,6 +432,7 @@
         renderBloodSummary(data.bloodTest);
         renderHomeTiles(data);
         renderBloodPressure(data.bloodPressure);
+        renderExerciseStats(data.exerciseStats);
 
         // Render Lists
         renderLists();
@@ -452,6 +454,121 @@
     }
 
     // Helper to render Blood Test Results in settings
+    /* ===================== EXERCISE PROGRESS ===================== */
+    var exerciseWeekChartInstance = null;
+    var mockExerciseLogs = [];
+    var EXERCISE_TYPE_COLORS = { cardio: "#0F766E", strength: "#6366F1", flexibility: "#F59E0B", sport: "#F97316" };
+
+    function renderExerciseStats(stats) {
+      if (!stats) return;
+      function setText(id, text) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+      setText("week-goal-minutes", stats.weekEquivMinutes);
+      setText("week-goal-of", "/ " + stats.goalMinutes + " นาที");
+      setText("week-active-days", stats.activeDays);
+      setText("week-strength-days", stats.strengthDays + "/" + stats.strengthGoal);
+      setText("week-streak", stats.streak);
+      setText("week-calories", stats.weekCalories.toLocaleString());
+
+      var ring = document.getElementById("week-goal-ring");
+      if (ring) {
+        var circumference = 251.3;
+        ring.style.strokeDashoffset = String(circumference * (1 - stats.goalPercent / 100));
+        ring.setAttribute("stroke", stats.goalReached ? "#047857" : "#0F766E");
+      }
+
+      var hint = stats.goalReached
+        ? "🎉 ถึงเป้า " + stats.goalMinutes + " นาทีของสัปดาห์นี้แล้ว"
+        : "อีก " + (stats.goalMinutes - stats.weekEquivMinutes) + " นาทีจะถึงเป้า";
+      hint += " (นับเป็นความหนักปานกลาง ออกกำลังหนักนับ 2 เท่า)";
+      if (stats.strengthDays < stats.strengthGoal) hint += " · เวทอีก " + (stats.strengthGoal - stats.strengthDays) + " วัน";
+      setText("week-goal-hint", hint);
+
+      renderExerciseWeekChart(stats.last7);
+      renderExerciseRecords(stats.records);
+    }
+
+    function renderExerciseWeekChart(last7) {
+      if (typeof Chart === "undefined") return;
+      var canvas = document.getElementById("exerciseWeekChart");
+      if (!canvas || !last7) return;
+      if (exerciseWeekChartInstance) exerciseWeekChartInstance.destroy();
+      var datasets = ["cardio", "strength", "flexibility", "sport"].map(function(type) {
+        return {
+          label: EXERCISE_TYPES[type],
+          data: last7.map(function(d) { return d[type]; }),
+          backgroundColor: EXERCISE_TYPE_COLORS[type],
+          borderRadius: 3,
+          stack: "minutes"
+        };
+      });
+      exerciseWeekChartInstance = new Chart(canvas.getContext("2d"), {
+        type: "bar",
+        data: { labels: last7.map(function(d) { return d.label + " " + d.dateLabel.split(" ")[0]; }), datasets: datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: true, labels: { boxWidth: 10, font: { size: 10 } } } },
+          scales: {
+            x: { stacked: true, grid: { display: false }, ticks: { color: "#94A3B8", font: { size: 10 } } },
+            y: { stacked: true, beginAtZero: true, grid: { color: "rgba(0,0,0,0.04)" }, ticks: { color: "#94A3B8", font: { size: 10 } }, title: { display: true, text: "นาที", font: { size: 10 } } }
+          }
+        }
+      });
+    }
+
+    function renderExerciseRecords(records) {
+      var el = document.getElementById("exercise-records");
+      if (!el) return;
+      var items = [];
+      if (records && records.longestDistance) {
+        items.push("🏃 ระยะไกลสุด <strong>" + escapeHtml(records.longestDistance.km) + " กม.</strong> · " + escapeHtml(records.longestDistance.name) + " · " + escapeHtml(records.longestDistance.date));
+      }
+      if (records && records.longestSession) {
+        items.push("⏱️ นานสุด <strong>" + escapeHtml(records.longestSession.minutes) + " นาที</strong> · " + escapeHtml(records.longestSession.name) + " · " + escapeHtml(records.longestSession.date));
+      }
+      if (records && records.topLifts) {
+        records.topLifts.forEach(function(l) {
+          items.push("🏋️ " + escapeHtml(l.name) + " หนักสุด <strong>" + escapeHtml(l.kg) + " กก.</strong> · " + escapeHtml(l.date));
+        });
+      }
+      if (!items.length) {
+        el.style.display = "none";
+        return;
+      }
+      el.innerHTML = '<h4 class="section-subtitle">🏆 สถิติส่วนตัว</h4><ul>' + items.map(function(t) { return "<li>" + t + "</li>"; }).join("") + "</ul>";
+      el.style.display = "block";
+    }
+
+    // Mock Mode: two weeks of sample sessions (shape matches Db.js getExerciseHistory)
+    function buildMockExerciseLogs() {
+      var now = Date.now();
+      function at(daysAgo, hour) {
+        var d = new Date(now - daysAgo * 86400000);
+        d.setHours(hour, 0, 0, 0);
+        return Math.min(d.getTime(), now - 60000);
+      }
+      var rows = [
+        [0, 17, "วิ่งจ็อกกิ้งสวนสาธารณะ", 250, 30, 0, "cardio", 9.8, 5, 0, 0],
+        [1, 18, "สควอท", 120, 0, 36, "strength", 3.5, 0, 3, 40],
+        [2, 7, "เดินเร็ว", 140, 40, 0, "cardio", 4.3, 3.6, 0, 0],
+        [3, 19, "โยคะ", 90, 45, 0, "flexibility", 2.5, 0, 0, 0],
+        [5, 18, "บอดี้เวทเพิ่มความแข็งแรง", 180, 20, 0, "strength", 3.8, 0, 0, 0],
+        [6, 7, "ปั่นจักรยาน", 380, 60, 0, "cardio", 6.8, 18, 0, 0],
+        [7, 17, "วิ่งจ็อกกิ้งสวนสาธารณะ", 300, 36, 0, "cardio", 9.8, 6.1, 0, 0],
+        [8, 18, "สควอท", 110, 0, 30, "strength", 3.5, 0, 3, 35],
+        [9, 18, "เดินเร็ว", 130, 35, 0, "cardio", 4.3, 3.1, 0, 0],
+        [10, 7, "แบดมินตัน", 330, 60, 0, "sport", 5.5, 0, 0, 0],
+        [11, 18, "วิ่งจ็อกกิ้งสวนสาธารณะ", 220, 25, 0, "cardio", 9.8, 4.2, 0, 0]
+      ];
+      return rows.map(function(r, i) {
+        return { id: 400 + i, time: at(r[0], r[1]), name: r[2], calories: r[3], duration: r[4], reps: r[5],
+                 type: r[6], met: r[7], distance: r[8], sets: r[9], weight: r[10] };
+      });
+    }
+
     /* ===================== BLOOD PRESSURE ===================== */
     var bpChartInstance = null;
     var BP_SOURCE_LABELS = { text: "แชต", text_ai: "แชต", image_scan: "รูปเครื่องวัด", dashboard: "Dashboard", manual: "บันทึกเอง" };
@@ -1124,7 +1241,14 @@
         globalData.exerciseList.forEach(function(item) {
           var syncBadge = item.source === "google_fit" ? " 🔄 (Google Fit)" : "";
           if (item.source === "image") syncBadge = " 📷 (จากรูป)";
-          var detailText = item.reps && item.reps > 0 ? `จำนวน: ${item.reps} ครั้ง` : `ระยะเวลา: ${item.duration} นาที`;
+          var detailParts = [];
+          if (item.distance > 0) detailParts.push(item.distance + " กม.");
+          if (item.duration > 0) detailParts.push(item.duration + " นาที");
+          if (item.sets > 0 && item.reps > 0) detailParts.push(item.sets + " เซ็ต · " + item.reps + " ครั้ง");
+          else if (item.reps > 0) detailParts.push(item.reps + " ครั้ง");
+          if (item.weight > 0) detailParts.push("ยก " + item.weight + " กก.");
+          if (item.intensity) detailParts.push("ความหนัก: " + exerciseIntensityLabel(item.intensity));
+          var detailText = escapeHtml(detailParts.join(" · ") || "ระยะเวลา: " + item.duration + " นาที");
           exHtml += `
             <div class="log-item" id="exercise-${item.id}">
               <div class="log-item-details">
@@ -1233,13 +1357,17 @@
       if (!options || options.scroll !== false) window.scrollTo({ top: 0 });
 
       // Chart.js cannot measure canvases inside hidden pages; resize once visible.
-      var chart = page === "exercise" ? weightChartInstance : page === "food" ? calorieChartInstance : page === "health" ? bpChartInstance : null;
-      if (chart) {
-        setTimeout(function() {
-          chart.resize();
-          chart.update();
-        }, 50);
-      }
+      var charts = page === "exercise" ? [exerciseWeekChartInstance, weightChartInstance]
+        : page === "food" ? [calorieChartInstance]
+        : page === "health" ? [bpChartInstance] : [];
+      setTimeout(function() {
+        charts.forEach(function(chart) {
+          if (chart) {
+            chart.resize();
+            chart.update();
+          }
+        });
+      }, 50);
     }
 
     // Backwards-compatible wrappers for older call sites.
@@ -1708,6 +1836,14 @@
       if (show) {
         document.getElementById("add-exercise-form").reset();
         document.getElementById("ex-name").value = "";
+        delete document.getElementById("ex-calories").dataset.manual;
+        document.getElementById("ex-calorie-note").textContent = "";
+        document.querySelector("#add-exercise-modal details.ex-more").open = false;
+        var exNameInput = document.getElementById("ex-name");
+        if (!exNameInput.dataset.recalcBound) {
+          exNameInput.addEventListener("input", recalculateCalories);
+          exNameInput.dataset.recalcBound = "1";
+        }
         document.getElementById("ex-type-group").style.display = "none";
         document.getElementById("ex-duration-label").innerText = "ระยะเวลา (นาที)";
         
@@ -1787,28 +1923,59 @@
       recalculateCalories();
     }
     
-    function recalculateCalories() {
+    var EX_PRESET_KEYS = { running: "running", walking: "walking", cycling: "cycling", weight: "strength", yoga: "yoga", swimming: "swimming" };
+
+    function userBodyWeightKg() {
+      var w = globalData && globalData.user ? parseFloat(globalData.user.currentWeight) : 0;
+      return w > 0 ? w : 0;
+    }
+
+    // Reads the add-exercise form into the shape estimateExerciseCalories() expects.
+    function readExerciseForm() {
       var preset = document.getElementById("ex-preset").value;
-      var value = parseInt(document.getElementById("ex-duration").value) || 0;
+      var isWeight = preset === "weight" || (preset === "custom" && document.getElementById("ex-type").value === "weight");
+      var value = parseInt(document.getElementById("ex-duration").value, 10) || 0;
+      var name = document.getElementById("ex-name").value;
+      var known = !!detectExerciseActivity(name);
+      return {
+        isWeight: isWeight,
+        name: name,
+        // Fall back to the selected preset/type when the typed name is not recognised
+        activityKey: known ? "" : (EX_PRESET_KEYS[preset] || (isWeight ? "strength" : "cardio")),
+        minutes: isWeight ? 0 : value,
+        reps: isWeight ? value : 0,
+        sets: parseInt(document.getElementById("ex-sets").value, 10) || 0,
+        distanceKm: parseFloat(document.getElementById("ex-distance").value) || 0,
+        intensity: document.getElementById("ex-intensity").value,
+        weightKg: userBodyWeightKg()
+      };
+    }
+
+    function recalculateCalories() {
       var caloriesInput = document.getElementById("ex-calories");
-      
-      if (preset === "custom") {
-        var type = document.getElementById("ex-type").value;
-        var multiplier = type === "weight" ? 0.5 : 5; // 0.5 kcal per rep, 5 kcal per min
-        caloriesInput.value = Math.round(value * multiplier);
+      var form = readExerciseForm();
+      var est = estimateExerciseCalories(form);
+      if (caloriesInput.dataset.manual !== "1") {
+        caloriesInput.value = est.kcal > 0 ? est.kcal : "";
+      }
+      updateCalorieNote(est);
+    }
+
+    function updateCalorieNote(est) {
+      var note = document.getElementById("ex-calorie-note");
+      if (!note) return;
+      if (document.getElementById("ex-calories").dataset.manual === "1") {
+        note.textContent = "ใช้ค่าพลังงานที่คุณกรอกเอง";
         return;
       }
-      
-      var multiplier = 5;
-      switch (preset) {
-        case "running": multiplier = 10; break;
-        case "walking": multiplier = 5; break;
-        case "cycling": multiplier = 7; break;
-        case "weight": multiplier = 0.5; break; // 0.5 kcal per rep
-        case "yoga": multiplier = 3; break;
-        case "swimming": multiplier = 8; break;
+      est = est || estimateExerciseCalories(readExerciseForm());
+      if (!(est.kcal > 0)) {
+        note.textContent = "";
+        return;
       }
-      caloriesInput.value = Math.round(value * multiplier);
+      note.textContent = "คำนวณจาก MET " + est.met + " × น้ำหนัก " +
+        (est.defaultWeightUsed ? EXERCISE_DEFAULT_WEIGHT_KG + " กก. (ค่าเริ่มต้น บันทึกน้ำหนักเพื่อให้แม่นขึ้น)" : userBodyWeightKg().toFixed(1) + " กก.") +
+        (est.minutesEstimated ? " · ประมาณเวลา " + est.minutes + " นาที" : "");
     }
 
     function addExerciseRowToForm(name = "", val = "", calories = "", unit = "min") {
@@ -1853,10 +2020,18 @@
       var calInput = row.querySelector(".builder-ex-cal");
       
       var val = parseInt(valInput.value) || 0;
-      var multiplier = unitSelect.value === "reps" ? 0.5 : 5; // 0.5 kcal per rep, 5 kcal per min
-      
+      var nameInput = row.querySelector(".builder-ex-name");
+      var isReps = unitSelect.value === "reps";
+      var est = estimateExerciseCalories({
+        name: nameInput ? nameInput.value : "",
+        activityKey: nameInput && detectExerciseActivity(nameInput.value) ? "" : (isReps ? "strength" : "cardio"),
+        minutes: isReps ? 0 : val,
+        reps: isReps ? val : 0,
+        weightKg: userBodyWeightKg()
+      });
+
       if (!calInput.value || calInput.value == 0 || calInput.dataset.autoFilled === "true") {
-        calInput.value = Math.round(val * multiplier);
+        calInput.value = est.kcal;
         calInput.dataset.autoFilled = "true";
       }
     }
@@ -1876,7 +2051,21 @@
       var duration = isWeight ? 0 : val;
       var reps = isWeight ? val : 0;
       var calories = parseInt(document.getElementById("ex-calories").value) || 0;
-      
+      var form = readExerciseForm();
+      var est = estimateExerciseCalories(form);
+      var extra = {
+        intensity: form.intensity,
+        distance_km: form.distanceKm,
+        sets: form.sets,
+        weight_kg: parseFloat(document.getElementById("ex-weight").value) || 0,
+        avg_heart_rate: parseInt(document.getElementById("ex-heart-rate").value, 10) || 0,
+        rpe: parseInt(document.getElementById("ex-rpe").value, 10) || 0,
+        exercise_type: est.type,
+        activityKey: est.activityKey,
+        met: est.met
+      };
+      if (!duration && !isWeight) duration = est.minutes;
+
       toggleAddExerciseModal(false);
       showLoadingOverlay("กำลังบันทึกการออกกำลังกาย...");
       
@@ -1890,13 +2079,21 @@
             hideLoadingOverlay();
             alert("บันทึกล้มเหลว");
           })
-          .logUserExercise(currentUserId, name, calories, duration, reps, "manual");
+          .logUserExercise(currentUserId, name, calories, duration, reps, "manual", extra);
       } else {
         // Mocking in mockup mode
         setTimeout(function() {
           var id = Date.now();
           var time = new Date().toLocaleTimeString("th-TH", {hour: '2-digit', minute:'2-digit'});
-          globalData.exerciseList.unshift({ id: id, name: name, calories: calories, duration: duration, reps: reps, source: "manual", time: time });
+          globalData.exerciseList.unshift({
+            id: id, name: name, calories: calories, duration: duration, reps: reps, source: "manual", time: time,
+            type: est.type, intensity: extra.intensity, distance: extra.distance_km, sets: extra.sets, weight: extra.weight_kg
+          });
+          mockExerciseLogs.push({
+            id: id, time: Date.now(), name: name, calories: calories, duration: duration, reps: reps,
+            type: est.type, met: est.met, distance: extra.distance_km, sets: extra.sets, weight: extra.weight_kg
+          });
+          globalData.exerciseStats = summarizeExercise(mockExerciseLogs, Date.now());
           
           globalData.nutrition.burned += calories;
           globalData.nutrition.net -= calories;

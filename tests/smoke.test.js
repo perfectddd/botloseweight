@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 
 // Apps Script shares one global scope across files; Db.js/Code.js rely on these helpers.
-const SHARED_LIBS = ["HealthRules.js", "BloodPressure.js"];
+const SHARED_LIBS = ["HealthRules.js", "BloodPressure.js", "Exercise.js"];
 
 function load(file, context) {
   vm.createContext(context);
@@ -415,6 +415,7 @@ function loadBpContext(extra) {
   const ctx = Object.assign({ console, Logger: { log() {} } }, extra || {});
   load("HealthRules.js", ctx);
   load("BloodPressure.js", ctx);
+  load("Exercise.js", ctx);
   return ctx;
 }
 
@@ -711,6 +712,202 @@ function testBloodTestHistoryEditAndBlankCells() {
   assert.throws(() => ctx.deleteBloodTest("U1", 3), /Unauthorized/, "row 3 now belongs to U2");
 }
 
+function testExerciseParseAndEstimate() {
+  const ctx = loadBpContext();
+  const p = t => {
+    const r = ctx.parseExerciseText(t);
+    return r ? JSON.parse(JSON.stringify(r)) : null;
+  };
+
+  const run = p("วิ่ง 5 กม. 30 นาที");
+  assert.equal(run.activityKey, "running");
+  assert.equal(run.minutes, 30);
+  assert.equal(run.distanceKm, 5);
+  assert.equal(p("เดิน 40 นาที").activityKey, "walking");
+  const squat = p("สควอท 3x12 40kg");
+  assert.equal(squat.type, "strength");
+  assert.equal(squat.sets, 3);
+  assert.equal(squat.reps, 36);
+  assert.equal(squat.weightKg, 40);
+  assert.equal(p("ปั่นจักรยาน 20 กม. 1 ชม. 15 นาที").minutes, 75);
+  assert.equal(p("วันนี้ว่ายน้ำ 45 นาที หนัก").intensity, "vigorous");
+  assert.equal(p("โยคะ 1 ชม.").minutes, 60);
+  assert.equal(p("วิดพื้น 30 ครั้ง").reps, 30);
+  assert.equal(p("running 5 km").distanceKm, 5);
+
+  // Not exercise logs: left for food/BP/AI handling
+  assert.equal(p("กินข้าวมันไก่ 450 kcal"), null);
+  assert.equal(p("เดินทางไปทำงาน"), null);
+  assert.equal(p("ข้าวผัด 2 จาน"), null);
+  assert.equal(p("ความดัน 135/85"), null);
+  assert.equal(p("วิ่ง"), null, "needs a duration, distance, sets or reps");
+  assert.equal(p("วิ่ง 99999 นาที"), null);
+
+  // MET x kg x hours
+  const e = o => JSON.parse(JSON.stringify(ctx.estimateExerciseCalories(o)));
+  assert.equal(e({ name: "เดิน", minutes: 60, weightKg: 70 }).kcal, 266, "3.8 MET x 70 kg x 1 h");
+  assert.equal(e({ name: "วิ่ง", minutes: 30, distanceKm: 5, weightKg: 72 }).met, 9.8, "pace 10 km/h");
+  assert.equal(e({ name: "วิ่ง", minutes: 30, weightKg: 70 }).met, 8.3);
+  assert.equal(e({ name: "วิ่ง", minutes: 30, weightKg: 70, intensity: "light" }).met, 6.2);
+  const distOnly = e({ name: "วิ่ง", distanceKm: 4, weightKg: 70 });
+  assert.equal(distOnly.minutes, 30, "4 km at a typical 8 km/h");
+  assert.equal(distOnly.minutesEstimated, true);
+  assert.equal(e({ name: "สควอท", sets: 3, weightKg: 70 }).minutes, 6);
+  assert.equal(e({ name: "วิดพื้น", reps: 50, weightKg: 70 }).minutes, 5);
+  assert.equal(e({ name: "กิจกรรมแปลก ๆ", minutes: 60, weightKg: 70 }).met, 4.3, "unknown activity -> generic MET");
+  assert.equal(e({ name: "เดิน", minutes: 60 }).defaultWeightUsed, true);
+  assert.equal(e({ name: "ฉัน", activityKey: "yoga", minutes: 60, weightKg: 60 }).kcal, 150);
+  assert.equal(e({ name: "x", minutes: 0, weightKg: 70 }).kcal, 0);
+  assert.equal(ctx.exerciseIntensityOfMet(2.5), "light");
+  assert.equal(ctx.exerciseIntensityOfMet(4.3), "moderate");
+  assert.equal(ctx.exerciseIntensityOfMet(8.3), "vigorous");
+}
+
+function testSummarizeExercise() {
+  const ctx = loadBpContext();
+  const DAY = 86400000;
+  // Wednesday 2026-11-11 12:00 Thai time
+  const now = Date.parse("2026-11-11T05:00:00Z");
+  const at = (daysAgo, hourTh) => Date.parse("2026-11-11T00:00:00Z") - daysAgo * DAY + (hourTh - 7) * 3600000;
+  const logs = [
+    { name: "วิ่ง", time: at(0, 7), calories: 300, duration: 30, met: 9.8, distance: 5 },          // Wed: vigorous 30 -> 60 equiv
+    { name: "สควอท", time: at(1, 18), calories: 120, duration: 0, reps: 36, type: "strength", met: 3.5, sets: 3, weight: 40 },
+    { name: "เดิน", time: at(2, 8), calories: 130, duration: 40, met: 4.3 },                        // Mon: moderate 40
+    { name: "โยคะ", time: at(3, 9), calories: 80, duration: 45, type: "flexibility", met: 2.5 },   // Sun (last week)
+    { name: "วิ่ง", time: at(8, 7), calories: 260, duration: 25, met: 8.3, distance: 7.5 },        // earlier: PR distance
+    { name: "สควอท", time: at(9, 18), calories: 100, duration: 0, reps: 30, type: "strength", met: 3.5, weight: 50 },
+    { name: "อนาคต", time: now + DAY, calories: 100, duration: 30 },                                // ignored
+    { name: "ไม่มีข้อมูล", time: at(0, 9), calories: 0, duration: 0, reps: 0 }                       // ignored
+  ];
+  const st = JSON.parse(JSON.stringify(ctx.summarizeExercise(logs, now)));
+
+  assert.equal(st.weekMinutes, 74, "Mon-Wed only: 30 + 3.6 (36 reps) + 40");
+  assert.equal(st.weekEquivMinutes, 104, "vigorous counts double, light not at all: 60 + 4 + 40");
+  assert.equal(st.goalPercent, 69);
+  assert.equal(st.goalReached, false);
+  assert.equal(st.activeDays, 3);
+  assert.equal(st.strengthDays, 1);
+  assert.equal(st.streak, 4, "Wed, Tue, Mon, Sun");
+  assert.equal(st.weekCalories, 550);
+  assert.equal(st.last7.length, 7);
+  assert.equal(st.last7[6].isToday, true);
+  assert.equal(st.last7[6].cardio, 30);
+  assert.equal(st.last7[5].strength, 4);
+  assert.equal(st.records.longestDistance.km, 7.5);
+  assert.equal(st.records.longestSession.minutes, 45);
+  assert.equal(st.records.topLifts[0].kg, 50);
+  assert.equal(st.records.topLifts[0].name, "สควอท", "heaviest lift per exercise name");
+  assert.equal(st.records.topLifts.length, 1);
+
+  // Streak survives a day without a log yet today, but breaks after a gap
+  const noToday = logs.filter(l => l.time < at(0, 0) && l.time > at(3.5, 0));
+  assert.equal(ctx.summarizeExercise(noToday, now).streak, 3);
+  assert.equal(ctx.summarizeExercise([logs[4]], now).streak, 0);
+  assert.equal(ctx.summarizeExercise([], now).weekMinutes, 0);
+
+  const reached = ctx.summarizeExercise([{ name: "วิ่ง", time: now - 1000, calories: 900, duration: 80, met: 9.8 }], now);
+  assert.equal(reached.goalReached, true);
+  assert.equal(reached.goalPercent, 100);
+}
+
+function testLogExerciseStoresDetailColumns() {
+  let appended = null;
+  const ctx = loadBpContext({
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
+  });
+  load("Db.js", ctx);
+  const headers = ["timestamp", "line_user_id", "exercise_name", "calories_burned", "duration_minutes", "reps", "source", "photo_url"].concat(ctx.EXERCISE_EXTRA_HEADERS);
+  const sheet = {
+    getLastColumn: () => headers.length,
+    getRange: () => ({ getValues: () => [headers] }),
+    appendRow: row => { appended = Object.fromEntries(headers.map((h, i) => [h, row[i]])); }
+  };
+  ctx.getSpreadsheet = () => ({ getSheetByName: () => sheet });
+  ctx.updateDatabaseSchema = () => {};
+
+  ctx.logExercise("U1", "วิ่ง", 350, 30, 0, "manual", "", { intensity: "vigorous", distance_km: "5", avg_heart_rate: 150, weight_kg: 0, rpe: 99 });
+  assert.equal(appended.exercise_type, "cardio");
+  assert.equal(appended.intensity, "vigorous");
+  assert.equal(appended.distance_km, 5);
+  assert.equal(appended.avg_heart_rate, 150);
+  assert.equal(appended.weight_kg, "", "0 stays blank");
+  assert.equal(appended.rpe, "", "out of range stays blank");
+  assert.ok(appended.met > 0, "MET is filled from the detected activity");
+
+  // Legacy callers (no extra) still work and get type/MET from the name
+  ctx.logExercise("U1", "สควอท", 100, 0, 40, "routine");
+  assert.equal(appended.exercise_type, "strength");
+  assert.equal(appended.reps, 40);
+
+  // exerciseList/history round trip
+  ctx.getSheetDataAsJson = () => [Object.assign({ _rowIndex: 2, line_user_id: "U1", timestamp: new Date("2026-11-10T03:00:00Z") }, {
+    exercise_name: "วิ่ง", calories_burned: 350, duration_minutes: 30, reps: "", exercise_type: "cardio", met: 9.8, distance_km: 5, sets: "", weight_kg: ""
+  })];
+  const history = ctx.getExerciseHistory("U1");
+  assert.equal(history.length, 1);
+  assert.equal(history[0].distance, 5);
+  assert.equal(history[0].met, 9.8);
+}
+
+function testExerciseTextRouting() {
+  const { context, calls } = createControllerContext({});
+  const logged = [];
+  const sent = [];
+  let aiCalls = 0;
+  context.analyzeUserInput = () => {
+    aiCalls++;
+    return { type: "exercise", name: "ยกเวท", duration: 40, reps: 0, calories: 999, intensity: "vigorous" };
+  };
+  context.getUser = () => ({ line_user_id: "U1", current_weight: 80 });
+  context.getLatestWeight = () => 72;
+  context.logExercise = (...args) => logged.push(args);
+  context.sendFlexExerciseLog = (...args) => sent.push(args);
+
+  context.handleTextMessage("U1", "วิ่ง 5 กม. 30 นาที", "rt1");
+  assert.equal(aiCalls, 0, "regex fast path must not call Gemini");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0][1], "วิ่ง");
+  assert.equal(logged[0][2], 353, "9.8 MET x latest weight 72 kg x 0.5 h");
+  assert.equal(logged[0][3], 30);
+  assert.equal(logged[0][7].distance_km, 5);
+  assert.equal(logged[0][7].exercise_type, "cardio");
+  assert.equal(sent[0][1].distanceKm, 5);
+  assert.equal(calls.food.length, 0);
+
+  context.handleTextMessage("U1", "วันนี้ไปยกเวทหนักมาเลย", "rt2");
+  assert.equal(aiCalls, 1);
+  assert.notEqual(logged[1][2], 999, "MET estimate replaces the AI's guess when minutes are known");
+  assert.equal(logged[1][7].intensity, "vigorous");
+
+  // Reply text shows details and weekly progress
+  const ctx2 = loadBpContext({ PropertiesService: { getScriptProperties: () => ({ getProperty: () => "LIFF_1" }) }, Logger: { log() {} } });
+  load("LineBot.js", ctx2);
+  let message = null;
+  ctx2.sendLineMessage = (u, t, m) => { message = Array.isArray(m) ? m[0] : m; return true; };
+  ctx2.sendFlexExerciseLog("U1", { name: "วิ่ง", calories: 353, duration: 30, reps: 0, distanceKm: 5, intensity: "vigorous", estimatedWeight: false },
+    { nutrition: { consumed: 1000, burned: 353, net: 647, target: 1800 },
+      exerciseStats: { weekEquivMinutes: 100, goalMinutes: 150, goalPercent: 67, goalReached: false, strengthDays: 1, strengthGoal: 2, activeDays: 3, streak: 3 } }, "rt");
+  assert.match(message.text, /ระยะทาง: 5 กม\./);
+  assert.match(message.text, /ความเร็วเฉลี่ย: 10\.0/);
+  assert.match(message.text, /100\/150 นาที \(67%\)/);
+  assert.match(message.text, /ต่อเนื่อง 3 วัน/);
+}
+
+function testClientExerciseScriptMatchesServer() {
+  const server = load("Exercise.js", { console });
+  const client = vm.createContext({});
+  vm.runInContext(server.getClientExerciseScript(), client);
+  const args = { name: "วิ่ง", minutes: 30, distanceKm: 5, weightKg: 72 };
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(client.estimateExerciseCalories(args))),
+    JSON.parse(JSON.stringify(server.estimateExerciseCalories(args)))
+  );
+  assert.equal(client.detectExerciseActivity("ปั่นจักรยาน").key, "cycling");
+  const now = Date.now();
+  assert.equal(client.summarizeExercise([{ name: "วิ่ง", time: now - 60000, calories: 100, duration: 20, met: 9.8 }], now).streak, 1);
+  assert.ok(!/<\/script/i.test(server.getClientExerciseScript()));
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -733,6 +930,11 @@ testBloodPressureFlexSchema();
 testLabUnitConversion();
 testOcrConvertsSiUnits();
 testBloodTestHistoryEditAndBlankCells();
-console.log("Smoke tests passed (22/22)");
+testExerciseParseAndEstimate();
+testSummarizeExercise();
+testLogExerciseStoresDetailColumns();
+testExerciseTextRouting();
+testClientExerciseScriptMatchesServer();
+console.log("Smoke tests passed (27/27)");
 
 

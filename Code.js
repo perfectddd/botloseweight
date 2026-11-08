@@ -248,6 +248,13 @@ function handleTextMessage(lineUserId, text, replyToken) {
     return;
   }
 
+  // Exercise fast path: "วิ่ง 5 กม. 30 นาที", "สควอท 3x12 40kg" (no Gemini call needed)
+  var parsedExercise = parseExerciseText(text);
+  if (parsedExercise) {
+    handleExerciseLog(lineUserId, parsedExercise, "manual", replyToken);
+    return;
+  }
+
   // Call Gemini once to classify and parse everything (prevents timeouts)
   var result = analyzeUserInput(text);
 
@@ -278,22 +285,17 @@ function handleTextMessage(lineUserId, text, replyToken) {
     sendFlexWeightLog(lineUserId, weight, summary, replyToken);
     
   } else if (result.type === "exercise") {
-    // Log exercise
-    var exData = {
+    handleExerciseLog(lineUserId, {
       name: result.name || "ออกกำลังกาย",
-      calories: result.calories || 200,
-      duration: result.duration || 0,
-      reps: result.reps || 0,
+      minutes: Number(result.duration) || 0,
+      reps: Number(result.reps) || 0,
+      sets: Number(result.sets) || 0,
+      distanceKm: Number(result.distance_km) || 0,
+      weightKg: Number(result.weight_kg) || 0,
+      intensity: result.intensity || "",
+      aiCalories: Number(result.calories) || 0,
       matched_english_name: result.matched_english_name || ""
-    };
-    logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "manual");
-    var summary = null;
-    try {
-      summary = getDailySummary(lineUserId);
-    } catch (e) {
-      Logger.log("getDailySummary error after logExercise: " + e.message);
-    }
-    sendFlexExerciseLog(lineUserId, exData, summary, replyToken);
+    }, "manual", replyToken);
     
   } else {
     // Log food
@@ -898,11 +900,66 @@ function logUserWeight(lineUserId, weight) {
 }
 
 /**
- * Client API: Logs manual exercise and returns updated daily summary
+ * Saves an exercise from LINE (text), estimating calories with METs and the user's
+ * latest weight, then replies with the result and this week's progress.
+ * ex: {name, activityKey?, minutes, reps, sets, distanceKm, weightKg (lifted), intensity,
+ *      aiCalories?, matched_english_name?}
  */
-function logUserExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
+function handleExerciseLog(lineUserId, ex, source, replyToken) {
+  var bodyWeight = 0;
+  try {
+    var user = getUser(lineUserId);
+    bodyWeight = user ? parseFloat(getLatestWeight(lineUserId) || user.current_weight) || 0 : 0;
+  } catch (e) {
+    Logger.log("handleExerciseLog weight lookup: " + e.message);
+  }
+
+  var est = estimateExerciseCalories({
+    name: ex.name, activityKey: ex.activityKey, minutes: ex.minutes, reps: ex.reps, sets: ex.sets,
+    distanceKm: ex.distanceKm, weightKg: bodyWeight, intensity: ex.intensity
+  });
+  // Prefer the MET estimate; fall back to the AI's guess when no duration/reps could be determined
+  var calories = est.minutes > 0 ? est.kcal : Math.max(0, Math.round(ex.aiCalories || 0));
+  var minutes = ex.minutes > 0 ? ex.minutes : (est.minutesEstimated ? est.minutes : 0);
+
+  logExercise(lineUserId, ex.name, calories, minutes, ex.reps || 0, source || "manual", "", {
+    activityKey: est.activityKey,
+    exercise_type: est.type,
+    intensity: ex.intensity,
+    distance_km: ex.distanceKm,
+    sets: ex.sets,
+    weight_kg: ex.weightKg,
+    met: est.met
+  });
+
+  var summary = null;
+  try {
+    summary = getDailySummary(lineUserId);
+  } catch (e) {
+    Logger.log("getDailySummary error after exercise log: " + e.message);
+  }
+  sendFlexExerciseLog(lineUserId, {
+    name: ex.name,
+    calories: calories,
+    duration: minutes,
+    reps: ex.reps || 0,
+    sets: ex.sets || 0,
+    distanceKm: ex.distanceKm || 0,
+    weightKg: ex.weightKg || 0,
+    intensity: ex.intensity || exerciseIntensityOfMet(est.met),
+    met: est.met,
+    estimatedWeight: est.defaultWeightUsed,
+    matched_english_name: ex.matched_english_name || ""
+  }, summary, replyToken);
+}
+
+/**
+ * Client API: Logs manual exercise and returns updated daily summary.
+ * extra (optional): {intensity, distance_km, sets, weight_kg, avg_heart_rate, rpe, notes}
+ */
+function logUserExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source, extra) {
   ensureUserRegistered(lineUserId);
-  logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source);
+  logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source, "", extra || {});
   return getDailySummary(lineUserId);
 }
 

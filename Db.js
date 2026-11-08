@@ -8,6 +8,12 @@
 var _cachedSpreadsheet = null;
 var _sheetDataCache = {};
 
+/** Optional ExerciseLogs columns added in phase 3 (older sheets are migrated). */
+var EXERCISE_EXTRA_HEADERS = [
+  "exercise_type", "intensity", "rpe", "distance_km", "sets", "weight_kg",
+  "avg_heart_rate", "steps", "met", "notes"
+];
+
 var BLOOD_PRESSURE_HEADERS = [
   "timestamp", "line_user_id", "measured_at", "systolic", "diastolic", "pulse",
   "period", "arm", "position", "irregular_heartbeat", "source", "note"
@@ -58,7 +64,7 @@ function initializeDatabase() {
     "ExerciseLogs": [
       "timestamp", "line_user_id", "exercise_name", "calories_burned", 
       "duration_minutes", "reps", "source", "photo_url"
-    ],
+    ].concat(EXERCISE_EXTRA_HEADERS),
     "DebugLogs": [
       "timestamp", "event_type", "user_id", "error_message", "stack_trace", "details"
     ],
@@ -162,6 +168,15 @@ function updateDatabaseSchema() {
           var photoRange = exerciseLogsSheet.getRange(1, photoWriteCol, 1, 1);
           photoRange.setValues([["photo_url"]]);
           photoRange.setFontWeight("bold");
+          delete _sheetDataCache["ExerciseLogs"];
+        }
+
+        headers = exerciseLogsSheet.getRange(1, 1, 1, exerciseLogsSheet.getLastColumn()).getValues()[0];
+        var missingExerciseCols = EXERCISE_EXTRA_HEADERS.filter(function(h) { return headers.indexOf(h) === -1; });
+        if (missingExerciseCols.length > 0) {
+          Logger.log("Updating ExerciseLogs schema. Adding: " + missingExerciseCols.join(", "));
+          exerciseLogsSheet.getRange(1, exerciseLogsSheet.getLastColumn() + 1, 1, missingExerciseCols.length)
+            .setValues([missingExerciseCols]).setFontWeight("bold");
           delete _sheetDataCache["ExerciseLogs"];
         }
       }
@@ -494,8 +509,9 @@ function logWeight(lineUserId, weight) {
 /**
  * Logs an exercise activity
  */
-function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source, photoUrl) {
+function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source, photoUrl, extra) {
   lineUserId = sanitizeUserId(lineUserId);
+  extra = extra || {};
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -520,20 +536,84 @@ function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, 
       "source": source || "manual",
       "photo_url": photoUrl || ""
     };
-    
+    var detail = buildExerciseDetail_(exerciseName, durationMinutes, reps, extra);
+    for (var dk in detail) record[dk] = detail[dk];
+
     for (var i = 0; i < headers.length; i++) {
       var h = headers[i];
       if (record.hasOwnProperty(h)) {
         dataRow[i] = record[h];
       }
     }
-    
+
     sheet.appendRow(dataRow);
     delete _sheetDataCache["ExerciseLogs"];
     return true;
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Optional positive number, else "" (keeps the sheet cell blank). */
+function exerciseNumberCell_(value, max) {
+  var num = parseFloat(value);
+  return isFinite(num) && num > 0 && num <= max ? num : "";
+}
+
+/** Extra ExerciseLogs columns: type, intensity, MET and optional measurements. */
+function buildExerciseDetail_(name, minutes, reps, extra) {
+  var act = extra.activityKey ? findExerciseActivity(extra.activityKey) : detectExerciseActivity(name);
+  var intensity = EXERCISE_INTENSITIES.indexOf(extra.intensity) >= 0 ? extra.intensity : "";
+  var type = extra.exercise_type || (act ? act.type : "");
+  if (!EXERCISE_TYPES.hasOwnProperty(type)) type = act ? act.type : "cardio";
+  var met = parseFloat(extra.met);
+  if (!(met > 0)) {
+    met = estimateExerciseCalories({
+      name: name, activityKey: act ? act.key : "", minutes: minutes, reps: reps, sets: extra.sets,
+      distanceKm: extra.distance_km, intensity: intensity
+    }).met;
+  }
+  return {
+    "exercise_type": type,
+    "intensity": intensity,
+    "rpe": exerciseNumberCell_(extra.rpe, 10),
+    "distance_km": exerciseNumberCell_(extra.distance_km, 500),
+    "sets": exerciseNumberCell_(extra.sets, 100),
+    "weight_kg": exerciseNumberCell_(extra.weight_kg, 500),
+    "avg_heart_rate": exerciseNumberCell_(extra.avg_heart_rate, 250),
+    "steps": exerciseNumberCell_(extra.steps, 200000),
+    "met": met > 0 ? Math.round(met * 10) / 10 : "",
+    "notes": String(extra.notes || "").substring(0, 300)
+  };
+}
+
+/** A user's exercise logs (all time, oldest first) in the shape summarizeExercise() expects. */
+function getExerciseHistory(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var rows = getSheetDataAsJson("ExerciseLogs");
+  var list = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (sanitizeUserId(rows[i].line_user_id) !== lineUserId) continue;
+    var when = parseSafeDate(rows[i].timestamp);
+    if (!when) continue;
+    list.push({
+      id: rows[i]._rowIndex,
+      time: when.getTime(),
+      name: rows[i].exercise_name,
+      calories: parseFloat(rows[i].calories_burned) || 0,
+      duration: parseFloat(rows[i].duration_minutes) || 0,
+      reps: parseFloat(rows[i].reps) || 0,
+      type: rows[i].exercise_type || "",
+      intensity: rows[i].intensity || "",
+      met: parseFloat(rows[i].met) || 0,
+      distance: parseFloat(rows[i].distance_km) || 0,
+      sets: parseFloat(rows[i].sets) || 0,
+      weight: parseFloat(rows[i].weight_kg) || 0,
+      heartRate: parseFloat(rows[i].avg_heart_rate) || 0
+    });
+  }
+  list.sort(function(a, b) { return a.time - b.time; });
+  return list;
 }
 
 /**
@@ -750,6 +830,11 @@ function getDailySummary(lineUserId) {
           calories: Math.round(exLog.calories_burned),
           duration: exLog.duration_minutes,
           reps: exLog.reps || 0,
+          type: exLog.exercise_type || "",
+          intensity: exLog.intensity || "",
+          distance: parseFloat(exLog.distance_km) || 0,
+          sets: parseFloat(exLog.sets) || 0,
+          weight: parseFloat(exLog.weight_kg) || 0,
           source: exLog.source,
           photoUrl: exLog.photo_url || "",
           time: timeLabel,
@@ -787,6 +872,7 @@ function getDailySummary(lineUserId) {
   var bloodTestHistory = getBloodTestHistory(lineUserId);
   var bloodTest = bloodTestHistory.length ? bloodTestHistory[bloodTestHistory.length - 1] : null;
   var bloodPressure = getBloodPressureOverview(lineUserId);
+  var exerciseStats = summarizeExercise(getExerciseHistory(lineUserId), Date.now());
   var nutritionTargets = getNutritionTargets(user, bloodTest, target, bloodPressure);
   
   return {
@@ -828,7 +914,8 @@ function getDailySummary(lineUserId) {
     calorieHistory: calorieHistory,
     bloodTest: bloodTest,
     bloodTestHistory: bloodTestHistory,
-    bloodPressure: bloodPressure
+    bloodPressure: bloodPressure,
+    exerciseStats: exerciseStats
   };
 }
 

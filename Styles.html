@@ -1172,6 +1172,45 @@
     }
     .bp-live-level { min-height: 24px; margin: -6px 0 10px; text-align: center; }
 
+    /* ---- Exercise weekly progress ---- */
+    .week-goal { display: flex; align-items: center; gap: var(--space-4); }
+    .week-goal__ring { position: relative; width: 96px; height: 96px; flex: none; }
+    .week-goal__ring circle { transition: stroke-dashoffset 0.6s ease; }
+    .week-goal__center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.1;
+    }
+    .week-goal__center strong { font-family: 'Outfit', sans-serif; font-size: 24px; font-variant-numeric: tabular-nums; }
+    .week-goal__center small { font-size: 10px; color: var(--text-secondary); }
+    .week-goal__stats { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+    .week-stat {
+      display: flex;
+      flex-direction: column;
+      padding: 6px 8px;
+      border-radius: var(--radius-md);
+      background: var(--surface-soft);
+      border: 1px solid var(--border-subtle);
+    }
+    .week-stat strong { font-family: 'Outfit', sans-serif; font-size: 17px; font-variant-numeric: tabular-nums; }
+    .week-stat span { font-size: 10px; color: var(--text-secondary); }
+    .records { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
+    .records ul { list-style: none; padding: 0; margin: 0; }
+    .records li { font-size: 12px; line-height: 1.7; }
+    .ex-more { margin-bottom: var(--space-3); }
+    .ex-more summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-teal-dark);
+      padding: 8px 0;
+      min-height: 36px;
+    }
+
     /* ---- Lab report (blood tests) ---- */
     .btn--ghost { background: var(--surface-soft); color: var(--color-teal-dark); border: 1px solid var(--border-subtle); }
     .btn--outline {

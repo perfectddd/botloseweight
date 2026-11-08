@@ -1,5 +1,33 @@
     <!-- FITNESS SECTION -->
     <div id="fitness-section">
+      <!-- WEEKLY ACTIVITY PROGRESS -->
+      <div class="glass-card">
+        <div class="card-head">
+          <h3 class="card-title">🎯 เป้าหมายสัปดาห์นี้</h3>
+          <button type="button" class="btn btn--sm btn--primary" onclick="toggleAddExerciseModal(true)">➕ บันทึกกิจกรรม</button>
+        </div>
+        <div class="week-goal">
+          <div class="week-goal__ring">
+            <svg width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="ความคืบหน้าเป้า 150 นาทีต่อสัปดาห์">
+              <circle cx="48" cy="48" r="40" fill="none" stroke="#E2E8F0" stroke-width="9"></circle>
+              <circle id="week-goal-ring" cx="48" cy="48" r="40" fill="none" stroke="#0F766E" stroke-width="9" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3" transform="rotate(-90 48 48)"></circle>
+            </svg>
+            <div class="week-goal__center"><strong id="week-goal-minutes">0</strong><small id="week-goal-of">/ 150 นาที</small></div>
+          </div>
+          <div class="week-goal__stats">
+            <div class="week-stat"><strong id="week-active-days">0</strong><span>วันที่ออก</span></div>
+            <div class="week-stat"><strong id="week-strength-days">0/2</strong><span>วันเวท</span></div>
+            <div class="week-stat"><strong id="week-streak">0</strong><span>วันต่อเนื่อง 🔥</span></div>
+            <div class="week-stat"><strong id="week-calories">0</strong><span>kcal สัปดาห์นี้</span></div>
+          </div>
+        </div>
+        <p id="week-goal-hint" class="text-muted text-xs mt-1"></p>
+        <div class="chart-container chart-container--sm mt-3">
+          <canvas id="exerciseWeekChart" role="img" aria-label="นาทีออกกำลังกาย 7 วันล่าสุดแยกตามประเภท"></canvas>
+        </div>
+        <div id="exercise-records" class="records is-hidden"></div>
+      </div>
+
       <!-- WEIGHT GOAL TRACKER -->
       <div class="glass-card">
         <div class="row-between mb-3">

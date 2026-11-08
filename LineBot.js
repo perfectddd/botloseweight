@@ -476,18 +476,42 @@ function sendFlexWeightLog(lineUserId, weight, summary, replyToken) {
   });
 }
 
+/** Detail lines for the exercise reply (only what was logged). */
+function buildExerciseDetailText_(ex) {
+  var lines = [];
+  if (ex.distanceKm > 0) lines.push("• ระยะทาง: " + ex.distanceKm + " กม.");
+  if (ex.duration > 0) lines.push("• ระยะเวลา: " + ex.duration + " นาที");
+  if (ex.distanceKm > 0 && ex.duration > 0 && ex.duration >= 5) {
+    var speed = ex.distanceKm / (ex.duration / 60);
+    lines.push("• ความเร็วเฉลี่ย: " + speed.toFixed(1) + " กม./ชม.");
+  }
+  if (ex.sets > 0 && ex.reps > 0) lines.push("• " + ex.sets + " เซ็ต รวม " + ex.reps + " ครั้ง");
+  else if (ex.reps > 0) lines.push("• จำนวนครั้ง: " + ex.reps + " ครั้ง");
+  if (ex.weightKg > 0) lines.push("• น้ำหนักที่ยก: " + ex.weightKg + " กก.");
+  var label = exerciseIntensityLabel(ex.intensity);
+  if (label) lines.push("• ความหนัก: " + label);
+  if (!lines.length) lines.push("• ระยะเวลา: " + (ex.duration || 0) + " นาที");
+  return lines.join("\n") + "\n";
+}
+
+/** This week's progress block (WHO 150 min/week + strength days + streak). */
+function buildExerciseWeekText_(stats) {
+  if (!stats) return "";
+  var text = "🎯 สัปดาห์นี้:\n" +
+             "• " + stats.weekEquivMinutes + "/" + stats.goalMinutes + " นาที (" + stats.goalPercent + "%)" +
+             (stats.goalReached ? " ✅ ถึงเป้าแล้ว" : "") + "\n" +
+             "• เวท " + stats.strengthDays + "/" + stats.strengthGoal + " วัน · ออกกำลังกาย " + stats.activeDays + " วัน\n";
+  if (stats.streak >= 2) text += "• ต่อเนื่อง " + stats.streak + " วัน 🔥\n";
+  return text + "\n";
+}
+
 /**
  * Formats Plain Text Message for Exercise Log
  */
 function sendFlexExerciseLog(lineUserId, exerciseData, summary, replyToken) {
   var liffUrl = getLiffUrl(lineUserId);
   
-  var detailText = "";
-  if (exerciseData.reps && exerciseData.reps > 0) {
-    detailText = "• จำนวนครั้ง: " + exerciseData.reps + " ครั้ง\n";
-  } else {
-    detailText = "• ระยะเวลา: " + (exerciseData.duration || 0) + " นาที\n";
-  }
+  var detailText = buildExerciseDetailText_(exerciseData);
   
   var consumed = (summary && summary.nutrition && summary.nutrition.consumed) || 0;
   var burned = (summary && summary.nutrition && summary.nutrition.burned) || exerciseData.calories || 0;
@@ -497,7 +521,9 @@ function sendFlexExerciseLog(lineUserId, exerciseData, summary, replyToken) {
   var messageText = "🏃 บันทึกการออกกำลังกายสำเร็จ!\n\n" +
                     "• กิจกรรม: " + exerciseData.name + "\n" +
                     detailText +
-                    "• เผาผลาญ: -" + exerciseData.calories + " kcal\n\n" +
+                    "• เผาผลาญ: -" + exerciseData.calories + " kcal" +
+                    (exerciseData.estimatedWeight ? " (ประมาณจากน้ำหนัก 70 กก. บันทึกน้ำหนักเพื่อให้แม่นขึ้น)" : "") + "\n\n" +
+                    buildExerciseWeekText_(summary && summary.exerciseStats) +
                     "📊 สรุปพลังงานวันนี้:\n" +
                     "• ทานวันนี้: " + consumed + " kcal\n" +
                     "• เบิร์นออกวันนี้: -" + burned + " kcal\n" +

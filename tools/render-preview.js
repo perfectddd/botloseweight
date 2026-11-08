@@ -25,6 +25,7 @@ function render() {
   const rules = vm.createContext({});
   vm.runInContext(read("HealthRules.js"), rules);
   vm.runInContext(read("BloodPressure.js"), rules);
+  vm.runInContext(read("Exercise.js"), rules);
 
   let html = read("Dashboard.html");
   html = html.replace(/<\?!=\s*include\("([A-Za-z0-9_]+)"\);?\s*\?>/g, (m, name) => {
@@ -33,6 +34,7 @@ function render() {
     return content;
   });
   html = html.replace(/<\?!=\s*getClientHealthRulesScript\(\);?\s*\?>/g, () => rules.getClientHealthRulesScript());
+  html = html.replace(/<\?!=\s*getClientExerciseScript\(\);?\s*\?>/g, () => rules.getClientExerciseScript());
   html = html.replace(/<\? if \(debugConsole\) \{ \?>[\s\S]*?<\? \} \?>/g, "");
   html = html.replace(/<\?= JSON\.stringify\(urlPage \|\| "home"\) \?>/g, JSON.stringify(pageArg));
   html = html.replace(/<\?= JSON\.stringify\([a-zA-Z]+ \|\| ""\) \?>/g, '""');
