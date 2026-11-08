@@ -658,6 +658,9 @@ function updateUserSettings(lineUserId, data) {
   if (Object.prototype.hasOwnProperty.call(data, "weeklySummary")) {
     user.weekly_summary = data.weeklySummary ? "on" : "off";
   }
+  if (Object.prototype.hasOwnProperty.call(data, "appointmentReminder")) {
+    user.appointment_reminder = data.appointmentReminder ? "on" : "off";
+  }
   user.health_conditions = String(Object.prototype.hasOwnProperty.call(data, "healthConditions") ? data.healthConditions : (user.health_conditions || "")).trim().substring(0, 500);
   
   if (data.dailyCalorieTarget) {

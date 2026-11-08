@@ -1598,6 +1598,113 @@ function testWeeklySummaryIncludesAppointments() {
   assert.equal(ctx.computeWeeklySummary({ nowMs: now, weights: [], bloodPressure: [], exerciseStats: ctx.summarizeExercise([], now), steps: [], foods: [], targets: {}, appointments }).hasData, false, "appointments alone never trigger a message");
 }
 
+function testBuildAppointmentReminders() {
+  const ctx = loadBpContext();
+  load("Reminders.js", ctx);
+  const now = Date.parse("2026-11-08T11:00:00Z"); // Sunday 8 Nov 2026, 18:00 Thai time
+  const row = (id, iso, extra) => Object.assign({ id, hospitalName: "รพ." + id, department: "", note: "", status: "confirmed", iso, time24: "09:00" }, extra || {});
+  const r = JSON.parse(JSON.stringify(ctx.buildAppointmentReminders([
+    row(1, "2026-11-09", { note: "งดน้ำงดอาหาร" }),                         // tomorrow
+    row(2, "2026-11-10"),                                                   // in two days: not yet
+    row(3, "2026-11-08"),                                                   // today: not a reminder
+    row(4, "2026-11-07", { note: "เจาะเลือดก่อนพบแพทย์" }),                  // yesterday, blood test, result of that day already saved
+    row(5, "2026-11-07", { note: "เจาะเลือด" }),                              // yesterday, blood test, result of that day already saved
+    row(6, "2026-11-07", { note: "ตรวจตา" }),                                 // yesterday, not a blood test
+    row(7, "2026-11-09", { status: "cancelled" }),
+    row(8, "2026-11-09", { status: "done" }),
+    { id: 9, hospitalName: "รพ.เก่า", appointmentDate: "9 พฤศจิกายน 2569", appointmentTime: "10:30 น.", status: "" }  // legacy text row, tomorrow
+  ], [{ testDate: "2026-11-07" }].map(t => t), now)));
+  assert.deepEqual(r.map(x => x.appt.id + ":" + x.kind), ["1:tomorrow", "9:tomorrow"]);
+
+  const noResult = JSON.parse(JSON.stringify(ctx.buildAppointmentReminders([row(4, "2026-11-07", { note: "เจาะเลือดก่อนพบแพทย์" })], [{ testDate: "2026-10-01" }, { testDate: "" }], now)));
+  assert.deepEqual(noResult.map(x => x.kind), ["labfollow"], "an older result does not count");
+  assert.equal(noResult[0].key, "reminder|4|2026-11-07|labfollow");
+  assert.equal(ctx.buildAppointmentReminders([row(4, "2026-11-07", { note: "เจาะเลือด" })], [{ testDate: "2026-11-09" }], now).length, 0, "a later result counts");
+
+  // Legacy text rows are handled and the time label is filled
+  assert.equal(r[1].appt.timeLabel, "10:30 น.");
+  assert.equal(r[0].appt.dateLabel, "จ. 9 พ.ย. 2569");
+
+  const text = ctx.buildReminderText(r[0], { health: "https://liff.line.me/x?page=health" });
+  assert.match(text, /พรุ่งนี้มีนัดหมอ/);
+  assert.match(text, /รพ\.1/);
+  assert.match(text, /จ\. 9 พ\.ย\. 2569 09:00 น\./);
+  assert.match(text, /งดน้ำงดอาหาร/);
+  assert.match(text, /page=health/);
+  const follow = ctx.buildReminderText(noResult[0], {});
+  assert.match(follow, /เมื่อวานมีนัดตรวจเลือด/);
+  assert.match(follow, /ส่งรูปมาในแชตนี้/);
+}
+
+function testSendAppointmentReminders() {
+  const ctx = loadBpContext({ ScriptApp: {}, PropertiesService: { getScriptProperties: () => ({ getProperty: () => "LIFF_1" }) } });
+  load("Reminders.js", ctx);
+  const now = Date.parse("2026-11-08T11:00:00Z");
+  const sent = [];
+  const recorded = [];
+  const known = {};
+  const errors = [];
+  let pushOk = true;
+  ctx.sanitizeUserId = id => String(id || "");
+  ctx.getSheetDataAsJson = () => [
+    { line_user_id: "U_on", appointment_reminder: "" },
+    { line_user_id: "U_off", appointment_reminder: "off" },
+    { line_user_id: "U_boom", appointment_reminder: "on" },
+    { line_user_id: "unknown", appointment_reminder: "on" }
+  ];
+  ctx.getAppointments = id => {
+    if (id === "U_boom") throw new Error("sheet error");
+    return [{ id: 1, iso: "2026-11-09", time24: "09:00", status: "confirmed", hospitalName: "รพ.น่าน", note: "งดน้ำ" }];
+  };
+  ctx.getBloodTestHistory = () => [];
+  ctx.getImportedKeySet = () => Object.assign({}, known);
+  ctx.recordImportedKeys = (id, entries) => entries.forEach(e => { known[e.key] = true; recorded.push(e.key); });
+  ctx.getLiffPageUrl = (id, page) => "https://liff.line.me/x?userId=" + id + "&page=" + page;
+  ctx.sendLineMessage = (id, token, msg) => { sent.push({ id, token, msg }); return pushOk; };
+  ctx.logErrorToSheet = (type, id) => errors.push([type, id]);
+
+  // sendAppointmentReminders uses the real clock, so drive the per-user function with a fixed time
+  assert.equal(ctx.sendAppointmentRemindersToUser("U_on", now), 1);
+  assert.equal(sent[0].token, "", "reminders are pushes");
+  assert.match(sent[0].msg.text, /พรุ่งนี้มีนัดหมอ/);
+  assert.deepEqual(recorded, ["reminder|1|2026-11-09|tomorrow"]);
+
+  // Running again (or the trigger firing twice) never sends the same reminder twice
+  known["reminder|1|2026-11-09|tomorrow"] = true;
+  assert.equal(ctx.sendAppointmentRemindersToUser("U_on", now), 0);
+  assert.equal(sent.length, 1);
+
+  // A failed push is not recorded, so the next run tries again
+  delete known["reminder|1|2026-11-09|tomorrow"];
+  pushOk = false;
+  assert.equal(ctx.sendAppointmentRemindersToUser("U_on", now), 0);
+  assert.equal(recorded.length, 1);
+
+  // The scheduled entry point skips opted-out and unknown users and survives one user failing
+  pushOk = true;
+  ctx.sendAppointmentRemindersToUser = (id) => {
+    if (id === "U_boom") throw new Error("sheet error");
+    sent.push({ id, scheduled: true });
+    return 1;
+  };
+  assert.equal(ctx.sendAppointmentReminders(), 1);
+  assert.deepEqual(sent.filter(s => s.scheduled).map(s => s.id), ["U_on"]);
+  assert.deepEqual(errors, [["appointment_reminder", "U_boom"]]);
+}
+
+function testAppointmentReminderSetting() {
+  const { context } = createControllerContext({});
+  let saved = null;
+  context.getUser = () => ({ line_user_id: "U1", height: 170, target_weight: 65, gender: "male", age: 30, activity_level: "sedentary" });
+  context.saveUser = u => { saved = JSON.parse(JSON.stringify(u)); };
+  context.getDailySummary = () => ({});
+  context.updateUserSettings("U1", { appointmentReminder: false, weeklySummary: true });
+  assert.equal(saved.appointment_reminder, "off");
+  assert.equal(saved.weekly_summary, "on");
+  context.updateUserSettings("U1", {});
+  assert.equal(saved.appointment_reminder, undefined, "unchanged when the setting is not sent");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -1642,6 +1749,9 @@ testAnalyzeAppointmentImage();
 testSaveUserAppointmentApi();
 testClientAppointmentScriptMatchesServer();
 testWeeklySummaryIncludesAppointments();
-console.log("Smoke tests passed (44/44)");
+testBuildAppointmentReminders();
+testSendAppointmentReminders();
+testAppointmentReminderSetting();
+console.log("Smoke tests passed (47/47)");
 
 

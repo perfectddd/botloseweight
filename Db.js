@@ -65,7 +65,7 @@ function initializeDatabase() {
       "line_user_id", "display_name", "height", "target_weight", 
       "gender", "age", "activity_level", "daily_calorie_target", 
       "google_fit_token", "current_weight", "health_conditions", "calorie_target_mode", "created_at",
-      "weekly_summary"
+      "weekly_summary", "appointment_reminder"
     ],
     "FoodLogs": [
       "timestamp", "line_user_id", "meal_type", "food_name", 
@@ -223,6 +223,11 @@ function updateDatabaseSchema() {
         headers = usersSheet.getRange(1, 1, 1, usersSheet.getLastColumn()).getValues()[0];
         if (headers.indexOf("weekly_summary") === -1) {
           usersSheet.getRange(1, usersSheet.getLastColumn() + 1, 1, 1).setValues([["weekly_summary"]]).setFontWeight("bold");
+          delete _sheetDataCache["Users"];
+        }
+        headers = usersSheet.getRange(1, 1, 1, usersSheet.getLastColumn()).getValues()[0];
+        if (headers.indexOf("appointment_reminder") === -1) {
+          usersSheet.getRange(1, usersSheet.getLastColumn() + 1, 1, 1).setValues([["appointment_reminder"]]).setFontWeight("bold");
           delete _sheetDataCache["Users"];
         }
       }
@@ -924,6 +929,7 @@ function getDailySummary(lineUserId) {
       activityLevel: user.activity_level || "sedentary"
       ,healthConditions: user.health_conditions || ""
       ,weeklySummary: String(user.weekly_summary || "").toLowerCase() !== "off"
+      ,appointmentReminder: String(user.appointment_reminder || "").toLowerCase() !== "off"
     },
     nutrition: {
       consumed: Math.round(consumed),

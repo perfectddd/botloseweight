@@ -437,6 +437,7 @@
         renderAppointments(data.appointments);
         renderExerciseStats(data.exerciseStats, data.steps);
         document.getElementById("weeklySummary").checked = !data.user || data.user.weeklySummary !== false;
+        document.getElementById("appointmentReminder").checked = !data.user || data.user.appointmentReminder !== false;
 
         // Render Lists
         renderLists();
@@ -1884,7 +1885,8 @@
           activityLevel: document.getElementById("activityLevel").value,
           dailyCalorieTarget: document.getElementById("dailyCalorieTarget").value,
           healthConditions: document.getElementById("healthConditions").value,
-          weeklySummary: document.getElementById("weeklySummary").checked
+          weeklySummary: document.getElementById("weeklySummary").checked,
+          appointmentReminder: document.getElementById("appointmentReminder").checked
       };
 
       document.getElementById("loading-screen").style.display = "flex";
