@@ -362,6 +362,44 @@ function testDoGetPassesWhitelistedPage() {
   assert.equal(template.debugConsole, true);
 }
 
+function testAnalyzeBloodTestImage() {
+  const { context } = createControllerContext({});
+  context.sanitizeUserId = id => String(id || "").replace(/^["']|["']$/g, "").trim();
+  let parsedWith = null;
+  context.parseFoodImage = (b64, mime) => {
+    parsedWith = { b64, mime };
+    return {
+      image_type: "blood_test", sugar: "104", ldl: 138, hdl: 0, egfr: -5, alt: "n/a",
+      test_date: "02/11/2569", notes: "fasting 10 hr"
+    };
+  };
+
+  const ok = context.analyzeBloodTestImage("U1", "data:image/jpeg;base64,QUJD", "image/jpeg");
+  assert.equal(ok.ok, true);
+  assert.equal(parsedWith.b64, "QUJD", "data URL prefix must be stripped");
+  assert.deepEqual([...ok.filledFields], ["sugar", "ldl"], "only positive numbers count as read");
+  assert.equal(ok.data.sugar, 104);
+  assert.equal(ok.data.hdl, undefined);
+  assert.equal(ok.data.test_date, "2026-11-02", "Buddhist Era dd/mm/yyyy -> ISO CE");
+
+  assert.equal(context.analyzeBloodTestImage("U1", "QUJD", "image/gif").ok, false);
+  assert.equal(context.analyzeBloodTestImage("U1", "", "image/jpeg").ok, false);
+  assert.throws(() => context.analyzeBloodTestImage("", "QUJD", "image/jpeg"));
+
+  context.parseFoodImage = () => ({ image_type: "food", food_name: "ข้าว" });
+  const notBlood = context.analyzeBloodTestImage("U1", "QUJD", "image/png");
+  assert.equal(notBlood.ok, false);
+  assert.match(notBlood.reason, /ไม่ใช่ใบผลตรวจเลือด/);
+
+  context.parseFoodImage = () => ({ image_type: "blood_test", sugar: 0 });
+  assert.equal(context.analyzeBloodTestImage("U1", "QUJD", "image/png").ok, false, "no values read");
+
+  assert.equal(context.normalizeLabDate("2026-1-5"), "2026-01-05");
+  assert.equal(context.normalizeLabDate("2569-11-02"), "2026-11-02");
+  assert.equal(context.normalizeLabDate("13/45/2026"), "");
+  assert.equal(context.normalizeLabDate("2 พ.ย. 69"), "");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -375,6 +413,7 @@ testClassifyBloodPressure();
 testClientHealthRulesScriptMatchesServer();
 testDashboardTemplateAssembles();
 testDoGetPassesWhitelistedPage();
-console.log("Smoke tests passed (13/13)");
+testAnalyzeBloodTestImage();
+console.log("Smoke tests passed (14/14)");
 
 

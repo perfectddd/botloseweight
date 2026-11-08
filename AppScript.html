@@ -1790,57 +1790,156 @@
       document.getElementById("confirm-blood-test-modal").classList.toggle("active", show);
     }
     
+    // Blood test form fields: input id -> key used by logBloodTest / OCR result.
+    var BT_FORM_FIELDS = [
+      ["bt-sugar", "sugar"], ["bt-cholesterol", "cholesterol"], ["bt-triglycerides", "triglycerides"],
+      ["bt-hdl", "hdl"], ["bt-ldl", "ldl"], ["bt-uric", "uric_acid"], ["bt-bun", "bun"],
+      ["bt-creatinine", "creatinine"], ["bt-fasting", "fasting_hours"], ["bt-hba1c", "hba1c"],
+      ["bt-egfr", "egfr"], ["bt-potassium", "potassium"], ["bt-phosphorus", "phosphorus"],
+      ["bt-ast", "ast"], ["bt-alt", "alt"], ["bt-hemoglobin", "hemoglobin"], ["bt-wbc", "wbc"],
+      ["bt-platelets", "platelets"]
+    ];
+    var BT_MANUAL_INTRO = "กรอกหรือแก้ไขค่าจากใบผลตรวจเลือด ช่องที่ไม่ได้ตรวจให้เว้นว่างไว้";
+    var BT_OCR_INTRO = "ค่าด้านล่างอ่านโดย AI อาจผิดพลาดได้ โดยเฉพาะจุดทศนิยมและหน่วย ช่องที่ไม่ได้ตรวจให้เว้นว่างไว้";
+    var bloodTestSource = "manual";
+
+    // Fills the review form. values uses snake_case keys; aiFields marks AI-read inputs.
+    function fillBloodTestForm(values, aiFields) {
+      values = values || {};
+      var aiSet = {};
+      (aiFields || []).forEach(function(k) { aiSet[k] = true; });
+      BT_FORM_FIELDS.forEach(function(pair) {
+        var input = document.getElementById(pair[0]);
+        var v = values[pair[1]];
+        input.value = v ? v : "";
+        input.classList.toggle("is-ai-filled", !!aiSet[pair[1]]);
+      });
+      document.getElementById("bt-test-date").value = values.test_date || "";
+      document.getElementById("bt-notes").value = values.notes || "";
+    }
+
+    function setBloodTestReviewMode(photoDataUrl, aiFieldCount) {
+      var banner = document.getElementById("bt-ocr-banner");
+      var preview = document.getElementById("bt-photo-preview");
+      var isOcr = !!photoDataUrl;
+      banner.style.display = isOcr ? "flex" : "none";
+      preview.classList.remove("is-zoomed");
+      if (isOcr) {
+        preview.src = photoDataUrl;
+        document.getElementById("bt-ocr-count").textContent = aiFieldCount;
+      } else {
+        preview.removeAttribute("src");
+      }
+      document.getElementById("bt-modal-intro").textContent = isOcr ? BT_OCR_INTRO : BT_MANUAL_INTRO;
+      bloodTestSource = isOcr ? "dashboard_ocr" : "manual";
+      var content = document.querySelector("#confirm-blood-test-modal .modal-content");
+      if (content) content.scrollTop = 0;
+    }
+
     function openManualBloodTestEdit() {
       var bt = globalData.bloodTest || {};
-      
-      document.getElementById("bt-sugar").value = bt.sugar || "";
-      document.getElementById("bt-cholesterol").value = bt.cholesterol || "";
-      document.getElementById("bt-triglycerides").value = bt.triglycerides || "";
-      document.getElementById("bt-hdl").value = bt.hdl || "";
-      document.getElementById("bt-ldl").value = bt.ldl || "";
-      document.getElementById("bt-uric").value = bt.uricAcid || "";
-      document.getElementById("bt-bun").value = bt.bun || "";
-      document.getElementById("bt-creatinine").value = bt.creatinine || "";
-      document.getElementById("bt-test-date").value = bt.testDate || "";
-      document.getElementById("bt-fasting").value = bt.fastingHours || "";
-      document.getElementById("bt-hba1c").value = bt.hba1c || "";
-      document.getElementById("bt-egfr").value = bt.egfr || "";
-      document.getElementById("bt-potassium").value = bt.potassium || "";
-      document.getElementById("bt-phosphorus").value = bt.phosphorus || "";
-      document.getElementById("bt-ast").value = bt.ast || "";
-      document.getElementById("bt-alt").value = bt.alt || "";
-      document.getElementById("bt-notes").value = bt.notes || "";
-      
+      fillBloodTestForm({
+        sugar: bt.sugar, cholesterol: bt.cholesterol, triglycerides: bt.triglycerides,
+        hdl: bt.hdl, ldl: bt.ldl, uric_acid: bt.uricAcid || bt.uric_acid, bun: bt.bun,
+        creatinine: bt.creatinine, fasting_hours: bt.fastingHours, hba1c: bt.hba1c,
+        egfr: bt.egfr, potassium: bt.potassium, phosphorus: bt.phosphorus, ast: bt.ast,
+        alt: bt.alt, hemoglobin: bt.hemoglobin, wbc: bt.wbc, platelets: bt.platelets,
+        test_date: bt.testDate, notes: bt.notes
+      }, []);
+      setBloodTestReviewMode(null, 0);
       toggleConfirmBloodTestModal(true);
     }
-    
+
+    // Shrinks a photo so uploads stay small and fast on mobile data.
+    function resizeImageFile(file, maxSide, quality) {
+      return new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onerror = function() { reject(new Error("อ่านไฟล์รูปไม่สำเร็จ")); };
+        reader.onload = function() {
+          var img = new Image();
+          img.onerror = function() { reject(new Error("ไฟล์นี้ไม่ใช่รูปที่รองรับ")); };
+          img.onload = function() {
+            var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+            var canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            var ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", quality));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function onBloodTestPhotoSelected(input) {
+      var file = input.files && input.files[0];
+      input.value = ""; // allow choosing the same file again
+      if (!file) return;
+      if (file.type && file.type.indexOf("image/") !== 0) {
+        alert("กรุณาเลือกไฟล์รูปภาพ");
+        return;
+      }
+
+      showLoadingOverlay("กำลังเตรียมรูป...");
+      resizeImageFile(file, 1600, 0.85).then(function(dataUrl) {
+        showLoadingOverlay("AI กำลังอ่านค่าจากใบผลเลือด... (ประมาณ 10-20 วินาที)");
+        var base64 = dataUrl.split(",")[1];
+
+        var onResult = function(res) {
+          hideLoadingOverlay();
+          if (!res || !res.ok) {
+            alert((res && res.reason) || "อ่านรูปไม่สำเร็จ กรุณาลองใหม่");
+            return;
+          }
+          fillBloodTestForm(res.data, res.filledFields);
+          setBloodTestReviewMode(dataUrl, res.filledFields.length);
+          toggleConfirmBloodTestModal(true);
+        };
+
+        if (typeof google !== "undefined" && google.script && google.script.run) {
+          google.script.run
+            .withSuccessHandler(onResult)
+            .withFailureHandler(function(err) {
+              console.error(err);
+              hideLoadingOverlay();
+              alert("อ่านรูปไม่สำเร็จ: " + (err && err.message ? err.message : err));
+            })
+            .analyzeBloodTestImage(currentUserId, base64, "image/jpeg");
+        } else {
+          // Mock Mode: pretend the AI read a few values
+          setTimeout(function() {
+            onResult({
+              ok: true,
+              data: { sugar: 104, cholesterol: 212, hdl: 47, ldl: 138, triglycerides: 160, test_date: "2026-11-02", notes: "" },
+              filledFields: ["sugar", "cholesterol", "hdl", "ldl", "triglycerides"]
+            });
+          }, 1200);
+        }
+      }).catch(function(err) {
+        hideLoadingOverlay();
+        alert(err.message || "เตรียมรูปไม่สำเร็จ");
+      });
+    }
+
     function saveBloodTestConfirmation(e) {
       e.preventDefault();
-      
+
       var data = {
-        sugar: parseFloat(document.getElementById("bt-sugar").value) || 0,
-        cholesterol: parseFloat(document.getElementById("bt-cholesterol").value) || 0,
-        triglycerides: parseFloat(document.getElementById("bt-triglycerides").value) || 0,
-        hdl: parseFloat(document.getElementById("bt-hdl").value) || 0,
-        ldl: parseFloat(document.getElementById("bt-ldl").value) || 0,
-        uric_acid: parseFloat(document.getElementById("bt-uric").value) || 0,
-        bun: parseFloat(document.getElementById("bt-bun").value) || 0,
-        creatinine: parseFloat(document.getElementById("bt-creatinine").value) || 0,
         test_date: document.getElementById("bt-test-date").value,
-        source: "manual",
-        fasting_hours: parseFloat(document.getElementById("bt-fasting").value) || 0,
-        hba1c: parseFloat(document.getElementById("bt-hba1c").value) || 0,
-        egfr: parseFloat(document.getElementById("bt-egfr").value) || 0,
-        potassium: parseFloat(document.getElementById("bt-potassium").value) || 0,
-        phosphorus: parseFloat(document.getElementById("bt-phosphorus").value) || 0,
-        ast: parseFloat(document.getElementById("bt-ast").value) || 0,
-        alt: parseFloat(document.getElementById("bt-alt").value) || 0,
+        source: bloodTestSource,
         notes: document.getElementById("bt-notes").value.trim()
       };
-      
+      BT_FORM_FIELDS.forEach(function(pair) {
+        data[pair[1]] = parseFloat(document.getElementById(pair[0]).value) || 0;
+      });
+
       toggleConfirmBloodTestModal(false);
       showLoadingOverlay("กำลังบันทึกผลตรวจเลือด...");
-      
+
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run
           .withSuccessHandler(function(summary) {
@@ -1858,17 +1957,11 @@
         // Mocking in mockup mode
         setTimeout(function() {
           var dateLabel = new Date().toLocaleDateString("th-TH", {day: '2-digit', month:'short', year:'numeric'});
-          globalData.bloodTest = {
-            sugar: data.sugar,
-            cholesterol: data.cholesterol,
-            triglycerides: data.triglycerides,
-            hdl: data.hdl,
-            ldl: data.ldl,
-            uricAcid: data.uric_acid,
-            bun: data.bun,
-            creatinine: data.creatinine,
-            date: dateLabel
-          };
+          var bt = { date: dateLabel, testDate: data.test_date, notes: data.notes };
+          BT_FORM_FIELDS.forEach(function(pair) { bt[pair[1]] = data[pair[1]]; });
+          bt.uricAcid = data.uric_acid;
+          bt.fastingHours = data.fasting_hours;
+          globalData.bloodTest = bt;
           renderDashboard(globalData);
           hideLoadingOverlay();
           alert("บันทึกผลตรวจเลือดเรียบร้อยแล้ว! (โหมดจำลอง)");

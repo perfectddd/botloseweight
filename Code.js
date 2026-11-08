@@ -934,6 +934,91 @@ function saveUserBloodTest(lineUserId, data) {
   return getDailySummary(lineUserId);
 }
 
+var BLOOD_TEST_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
+var BLOOD_TEST_IMAGE_MAX_BASE64 = 8 * 1024 * 1024; // ~6 MB image; the client resizes well below this
+var BLOOD_TEST_OCR_FIELDS = [
+  "sugar", "cholesterol", "triglycerides", "hdl", "ldl", "uric_acid", "bun", "creatinine",
+  "hba1c", "egfr", "potassium", "phosphorus", "ast", "alt", "hemoglobin", "wbc", "platelets"
+];
+
+/**
+ * Client API: reads a blood test report photo uploaded from the Dashboard.
+ * Only extracts values; nothing is saved until the user reviews them and
+ * calls saveUserBloodTest().
+ * @return {{ok: boolean, data?: Object, filledFields?: string[], reason?: string}}
+ */
+function analyzeBloodTestImage(lineUserId, base64Image, mimeType) {
+  lineUserId = sanitizeUserId(lineUserId);
+  if (!lineUserId) throw new Error("Missing LINE user ID");
+  mimeType = String(mimeType || "").toLowerCase();
+  if (BLOOD_TEST_IMAGE_MIME_TYPES.indexOf(mimeType) < 0) {
+    return { ok: false, reason: "รองรับเฉพาะรูป JPG, PNG หรือ WEBP" };
+  }
+  base64Image = String(base64Image || "").replace(/^data:[^,]*,/, "");
+  if (!base64Image) return { ok: false, reason: "ไม่พบข้อมูลรูปภาพ" };
+  if (base64Image.length > BLOOD_TEST_IMAGE_MAX_BASE64) {
+    return { ok: false, reason: "รูปมีขนาดใหญ่เกินไป กรุณาลองรูปที่เล็กลง" };
+  }
+
+  var result;
+  try {
+    result = parseFoodImage(base64Image, mimeType);
+  } catch (err) {
+    logErrorToSheet("analyzeBloodTestImage", lineUserId, err, "");
+    return { ok: false, reason: "AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+  }
+
+  if (!result || result.image_type !== "blood_test") {
+    return {
+      ok: false,
+      reason: result && result.error
+        ? "AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"
+        : "รูปนี้ไม่ใช่ใบผลตรวจเลือด หรือ AI อ่านค่าไม่ได้ ลองถ่ายให้เห็นตารางผลชัด ๆ อีกครั้ง"
+    };
+  }
+
+  var normalized = normalizeBloodTestOcr(result);
+  if (normalized.filledFields.length === 0) {
+    return { ok: false, reason: "AI ไม่พบค่าผลเลือดในรูปนี้ ลองถ่ายให้ชัดขึ้นหรือกรอกเอง" };
+  }
+  return { ok: true, data: normalized.data, filledFields: normalized.filledFields };
+}
+
+/**
+ * Cleans AI-extracted blood test values: keeps positive numbers only and
+ * converts the test date to YYYY-MM-DD (Thai Buddhist Era years -> CE).
+ */
+function normalizeBloodTestOcr(result) {
+  var data = {};
+  var filled = [];
+  BLOOD_TEST_OCR_FIELDS.forEach(function(key) {
+    var num = parseFloat(result[key]);
+    if (isFinite(num) && num > 0) {
+      data[key] = num;
+      filled.push(key);
+    }
+  });
+  data.test_date = normalizeLabDate(result.test_date);
+  data.notes = result.notes ? String(result.notes).substring(0, 500) : "";
+  return { data: data, filledFields: filled };
+}
+
+function normalizeLabDate(value) {
+  var s = String(value || "").trim();
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/) || null;
+  var y, mo, d;
+  if (m) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+  } else {
+    m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    if (!m) return "";
+    d = +m[1]; mo = +m[2]; y = +m[3];
+  }
+  if (y > 2400) y -= 543;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2200) return "";
+  return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+}
+
 /**
  * Client API: Saves a batch of workout routines (e.g. AI 5-day workout program)
  */

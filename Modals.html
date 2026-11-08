@@ -187,7 +187,14 @@
       </div>
       
       <form id="confirm-blood-test-form" onsubmit="saveBloodTestConfirmation(event)">
-        <p class="text-muted text-11 mb-3 leading-snug">
+        <div id="bt-ocr-banner" class="ocr-banner is-hidden">
+          <img id="bt-photo-preview" class="ocr-banner__photo" alt="รูปใบผลเลือดที่อัปโหลด" onclick="this.classList.toggle('is-zoomed')">
+          <p class="text-11 leading-snug">
+            <strong>AI อ่านได้ <span id="bt-ocr-count">0</span> ค่า</strong> (ช่องที่มีกรอบสีเหลือง)
+            กรุณาเทียบตัวเลขกับรูปทีละช่องก่อนบันทึก แตะรูปเพื่อขยาย
+          </p>
+        </div>
+        <p id="bt-modal-intro" class="text-muted text-11 mb-3 leading-snug">
           เราตรวจพบค่าเคมีแพทย์หลักจากใบผลตรวจเลือดของคุณ โปรดทบทวนตัวเลขและแก้ไขจุดที่สแกนผิดพลาดก่อนกดยืนยันบันทึกข้อมูลเข้าระบบ
         </p>
         
@@ -277,6 +284,25 @@
             <label for="bt-alt">ALT (U/L)</label>
             <input type="number" id="bt-alt" min="0" max="5000" step="0.1" class="form-control">
           </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-hemoglobin">ฮีโมโกลบิน (g/dL)</label>
+            <input type="number" id="bt-hemoglobin" min="0" max="30" step="0.1" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-wbc">เม็ดเลือดขาว (×10³/µL)</label>
+            <input type="number" id="bt-wbc" min="0" max="500" step="0.01" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-platelets">เกล็ดเลือด (×10³/µL)</label>
+            <input type="number" id="bt-platelets" min="0" max="2000" step="1" class="form-control">
+          </div>
+          <div class="form-group"></div>
         </div>
 
         <div class="form-group">

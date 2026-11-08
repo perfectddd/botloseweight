@@ -22,6 +22,14 @@
         <h3 class="card-title">🩸 ผลตรวจเลือดล่าสุด</h3>
         <button type="button" class="btn btn--sm btn--primary" onclick="openManualBloodTestEdit()">✏️ แก้ไขผลเลือด</button>
       </div>
+      <label class="upload-cta" for="bt-photo-input">
+        <span class="upload-cta__icon" aria-hidden="true">📷</span>
+        <span>
+          <strong>ถ่ายรูป / อัปโหลดใบผลเลือด</strong>
+          <small>AI อ่านค่าให้ แล้วคุณตรวจทานก่อนบันทึก</small>
+        </span>
+      </label>
+      <input type="file" id="bt-photo-input" class="visually-hidden" accept="image/jpeg,image/png,image/webp,image/*" onchange="onBloodTestPhotoSelected(this)">
       <div id="settings-blood-summary" class="blood-grid">
         <div class="empty-message span-all">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>
       </div>
