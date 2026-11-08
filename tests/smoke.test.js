@@ -1811,6 +1811,142 @@ function testChatRoutingWithRealisticMessages() {
   assert.equal(logged[1][2], 436, "otherwise MET 8.3 x 70 kg x 0.75 h");
 }
 
+function createGeminiHarness(handler, props) {
+  const calls = [];
+  const cacheStore = {};
+  const properties = Object.assign({ GEMINI_API_KEY: "test-key" }, props || {});
+  const ctx = {
+    console,
+    Logger: { log() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => properties[k] || null }) },
+    CacheService: { getScriptCache: () => ({ get: k => cacheStore[k] || null, put: (k, v) => { cacheStore[k] = v; }, remove: k => { delete cacheStore[k]; } }) },
+    UrlFetchApp: {
+      fetch: (url, options) => {
+        const call = { url, body: options && options.payload ? JSON.parse(options.payload) : null };
+        calls.push(call);
+        const r = handler(call);
+        return { getResponseCode: () => r.code, getContentText: () => typeof r.body === "string" ? r.body : JSON.stringify(r.body) };
+      }
+    }
+  };
+  load("Gemini.js", ctx);
+  return { ctx, calls, cacheStore };
+}
+
+const GEMINI_OK = text => ({ code: 200, body: { candidates: [{ content: { parts: [{ text }] } }] } });
+const modelOf = call => (call.url.match(/models\/([^:?]+)[:?]/) || [])[1];
+
+function testGeminiModelSelection() {
+  // A retired model answers 404; the next default works and is remembered
+  let h = createGeminiHarness(call => modelOf(call) === "gemini-3.8-flash" ? { code: 404, body: "gone" } : GEMINI_OK("hi"));
+  assert.equal(h.ctx.callGeminiAPI({ contents: [] }), "hi");
+  assert.deepEqual(h.calls.map(modelOf), ["gemini-3.8-flash", "gemini-2.5-flash"]);
+  assert.equal(h.cacheStore.gemini_working_model, "gemini-2.5-flash");
+  h.calls.length = 0;
+  h.ctx.callGeminiAPI({ contents: [] });
+  assert.deepEqual(h.calls.map(modelOf), ["gemini-2.5-flash"], "the model that worked is tried first next time");
+  assert.equal(h.ctx._lastGeminiModel, "gemini-2.5-flash");
+
+  // The Script Property wins over everything
+  h = createGeminiHarness(() => GEMINI_OK("ok"), { GEMINI_MODEL: "models/gemini-9.9-flash" });
+  h.ctx.callGeminiAPI({});
+  assert.equal(modelOf(h.calls[0]), "gemini-9.9-flash");
+
+  // Every known name is retired: the models the key can use are discovered (newest stable Flash)
+  h = createGeminiHarness(call => {
+    if (/\/models\?/.test(call.url)) {
+      return { code: 200, body: { models: [
+        { name: "models/gemini-3.9-flash-preview", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-4.0-flash-lite", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-4.0-flash", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-3.9-flash", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-5.0-flash", supportedGenerationMethods: ["embedContent"] },
+        { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] }
+      ] } };
+    }
+    return modelOf(call) === "gemini-4.0-flash" ? GEMINI_OK("discovered") : { code: 404, body: "gone" };
+  });
+  assert.equal(h.ctx.callGeminiAPI({}), "discovered");
+  assert.deepEqual(h.calls.map(c => /\/models\?/.test(c.url) ? "LIST" : modelOf(c)), ["gemini-3.8-flash", "gemini-2.5-flash", "LIST", "gemini-4.0-flash"],
+    "no preview/lite/embed-only models; models already tried are not repeated");
+  assert.equal(h.cacheStore.gemini_working_model, "gemini-4.0-flash");
+
+  // Newer models reject the old thinkingBudget setting: retry the same model without it
+  h = createGeminiHarness(call => call.body.generationConfig && call.body.generationConfig.thinkingConfig
+    ? { code: 400, body: "thinkingBudget is not supported" } : GEMINI_OK("no thinking"));
+  const payload = { contents: [], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } } };
+  assert.equal(h.ctx.callGeminiAPI(payload), "no thinking");
+  assert.equal(h.calls.length, 2);
+  assert.equal(modelOf(h.calls[1]), "gemini-3.8-flash");
+  assert.equal(h.calls[1].body.generationConfig.responseMimeType, "application/json", "other settings are kept");
+  assert.ok(payload.generationConfig.thinkingConfig, "the caller's payload is not modified");
+
+  // A rejected key stops immediately instead of hammering every model
+  h = createGeminiHarness(() => ({ code: 403, body: "API key not valid" }));
+  assert.throws(() => h.ctx.callGeminiAPI({}), /403/);
+  assert.equal(h.calls.length, 1);
+
+  // Quota/outage on one model moves on; nothing works -> the last error is thrown, no discovery loop
+  h = createGeminiHarness(() => ({ code: 429, body: "quota" }));
+  assert.throws(() => h.ctx.callGeminiAPI({}), /429/);
+  assert.equal(h.calls.length, 2, "both defaults tried once; 429 is not a 'model missing' case");
+
+  // A blocked/empty response is an error, not a silent success
+  h = createGeminiHarness(() => ({ code: 200, body: { candidates: [] } }));
+  assert.throws(() => h.ctx.callGeminiAPI({}), /no candidates/);
+
+  // Missing key
+  h = createGeminiHarness(() => GEMINI_OK("x"), { GEMINI_API_KEY: "" });
+  assert.throws(() => h.ctx.callGeminiAPI({}), /API Key is missing/);
+}
+
+function testGeminiOutageDoesNotLogInventedFood() {
+  const { context, calls } = createControllerContext({});
+  const messages = [];
+  context.analyzeUserInput = () => ({ fallback: true, type: "food", food_name: "ข้าวมันไก่", calories: 350 });
+  context.sendLineMessage = (u, t, m) => { messages.push(m); return true; };
+
+  context.handleTextMessage("U1", "ข้าวมันไก่", "rt");
+  assert.equal(calls.food.length, 0, "no made-up 350 kcal entry");
+  assert.match(messages[messages.length - 1].text, /AI วิเคราะห์ข้อความไม่ได้/);
+
+  // A real AI answer is still logged
+  context.analyzeUserInput = () => ({ type: "food", food_name: "ข้าวมันไก่", calories: 600, meal_type: "lunch" });
+  context.handleTextMessage("U1", "ข้าวมันไก่", "rt2");
+  assert.equal(calls.food.length, 1);
+  assert.equal(calls.food[0][2], "ข้าวมันไก่");
+  assert.equal(calls.food[0][3], 600, "the real AI estimate is logged");
+}
+
+function testDiagnosticsReportsRealGeminiStatus() {
+  const { context } = createControllerContext({});
+  load("Gemini.js", context);
+  load("LineBot.js", context);
+  const props = { GEMINI_API_KEY: "k", LINE_CHANNEL_ACCESS_TOKEN: "", LIFF_ID: "" };
+  context.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null }) };
+  context.SpreadsheetApp = { getActiveSpreadsheet: () => null };
+  context.Session = { getScriptTimeZone: () => "Asia/Bangkok" };
+  context.ScriptApp = { getService: () => ({ getUrl: () => "https://script.google.com/x/exec" }) };
+  context.UrlFetchApp = { fetch: () => ({ getResponseCode: () => 200, getContentText: () => "{}" }) };
+  context.getSpreadsheet = () => { throw new Error("no sheet in test"); };
+  let output = "";
+  context.Logger = { log: m => { output += m + "\n"; } };
+
+  // Gemini is down: diagnostics must not claim success (analyzeUserInput's fallback used to hide it)
+  context.callGeminiAPI = () => { throw new Error("Gemini API (x) failed with code 404"); };
+  context.analyzeUserInput = () => ({ fallback: true, type: "food" });
+  output = context.runDiagnostics();
+  assert.match(output, /Gemini API call failed/);
+  assert.doesNotMatch(output, /Gemini API Connection Successful/);
+
+  output = "";
+  context._lastGeminiModel = "gemini-3.8-flash";
+  context.callGeminiAPI = () => "OK";
+  output = context.runDiagnostics();
+  assert.match(output, /Gemini API Connection Successful/);
+  assert.match(output, /Model in use: gemini-3.8-flash/);
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -1861,6 +1997,9 @@ testAppointmentReminderSetting();
 testAppsScriptFilesLoadInAnyOrder();
 testClaspPushesEveryRuntimeFileAndNothingElse();
 testChatRoutingWithRealisticMessages();
-console.log("Smoke tests passed (50/50)");
+testGeminiModelSelection();
+testGeminiOutageDoesNotLogInventedFood();
+testDiagnosticsReportsRealGeminiStatus();
+console.log("Smoke tests passed (53/53)");
 
 

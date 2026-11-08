@@ -280,6 +280,15 @@ function handleTextMessage(lineUserId, text, replyToken) {
   // Call Gemini once to classify and parse everything (prevents timeouts)
   var result = analyzeUserInput(text);
 
+  if (result.fallback) {
+    // The AI did not answer (quota, outage, retired model). Do not log invented nutrition values.
+    sendLineMessage(lineUserId, replyToken, {
+      type: "text",
+      text: "⚠️ ตอนนี้ AI วิเคราะห์ข้อความไม่ได้ จึงยังไม่ได้บันทึกรายการนี้ ลองส่งใหม่อีกครั้งในอีกสักครู่นะครับ\n\nถ้าเป็นต่อเนื่อง ให้เจ้าของระบบรัน runDiagnostics ใน Apps Script เพื่อตรวจ Gemini"
+    });
+    return;
+  }
+
   if (result.type === "blood_pressure") {
     var checked = validateBloodPressure(result.systolic, result.diastolic, result.pulse);
     if (!checked.ok) {
@@ -757,6 +766,15 @@ function testSendPushMessage() {
  * Diagnostic Function: Tests all system integrations and reports their health.
  * Run this function directly from the Apps Script editor console!
  */
+/** Logs the models this API key can call (run from the Apps Script editor when Gemini fails). */
+function listGeminiModels() {
+  var key = getGeminiApiKey();
+  if (!key) throw new Error("GEMINI_API_KEY is missing");
+  var names = discoverGeminiModels_(key);
+  Logger.log("Stable Flash models available to this key (newest first): " + (names.join(", ") || "(none found)"));
+  return names;
+}
+
 function runDiagnostics() {
   var report = [];
   report.push("=== LINE Food Tracker System Diagnostics ===");
@@ -822,17 +840,20 @@ function runDiagnostics() {
     report.push("  ❌ GEMINI_API_KEY is missing from Script Properties.");
   } else {
     report.push("  ✅ GEMINI_API_KEY exists (Length: " + geminiKey.length + ")");
-    // Test Gemini connection with a tiny prompt
+    // Call the API directly: analyzeUserInput() swallows errors and returns a fallback, which
+    // used to make this check report success even when every model was unavailable.
     try {
-      var result = analyzeUserInput("Hello, test Gemini response");
-      if (result) {
-        report.push("  ✅ Gemini API Connection Successful!");
-        report.push("     Response Type: " + result.type);
-      } else {
-        report.push("  ❌ Gemini API returned null or invalid result.");
-      }
+      var reply = callGeminiAPI({
+        contents: [{ parts: [{ text: "Reply with the single word OK." }] }]
+      });
+      report.push("  ✅ Gemini API Connection Successful!");
+      report.push("     Model in use: " + _lastGeminiModel);
+      report.push("     Reply: " + String(reply || "").trim().substring(0, 40));
+      var modelProp = PropertiesService.getScriptProperties().getProperty("GEMINI_MODEL");
+      report.push("     GEMINI_MODEL property: " + (modelProp ? modelProp : "(not set, automatic)"));
     } catch (e) {
-      report.push("  ❌ Gemini API call failed: " + e.message);
+      report.push("  ❌ Gemini API call failed: " + String(e.message).substring(0, 300));
+      report.push("     👉 Set the Script Property GEMINI_MODEL to a model your key supports, or run listGeminiModels().");
     }
   }
   

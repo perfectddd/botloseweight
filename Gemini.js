@@ -26,48 +26,145 @@ function cleanJsonResponse(text) {
 /**
  * Core API Call to Gemini
  */
+/**
+ * Models tried in order. The first entries are replaceable without a code change: set the Script
+ * Property GEMINI_MODEL (e.g. "gemini-3.8-flash") and it is tried first. The model that last worked
+ * is remembered for 6 hours. If every candidate answers 404 (Google retires models regularly), the
+ * models the API key can actually use are discovered with ListModels and the newest stable Flash
+ * model is used, so a retired model name no longer takes the whole bot down.
+ */
+var GEMINI_DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"];
+var GEMINI_MODEL_CACHE_KEY = "gemini_working_model";
+var _lastGeminiModel = "";
+
+function geminiCache_() {
+  try {
+    return CacheService.getScriptCache();
+  } catch (e) {
+    return null;
+  }
+}
+
+function geminiCandidateModels_() {
+  var list = [];
+  function add(name) {
+    name = String(name || "").replace(/^models\//, "").trim();
+    if (name && list.indexOf(name) < 0) list.push(name);
+  }
+  try {
+    add(PropertiesService.getScriptProperties().getProperty("GEMINI_MODEL"));
+  } catch (e) { /* property store unavailable: fall through to the defaults */ }
+  var cache = geminiCache_();
+  if (cache) {
+    try { add(cache.get(GEMINI_MODEL_CACHE_KEY)); } catch (e) { /* ignore cache errors */ }
+  }
+  GEMINI_DEFAULT_MODELS.forEach(add);
+  return list;
+}
+
+/** Stable Flash models this API key can call, newest first (e.g. "gemini-3.8-flash"). */
+function discoverGeminiModels_(apiKey) {
+  var response = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=" + apiKey, { muteHttpExceptions: true });
+  if (response.getResponseCode() !== 200) return [];
+  var models = (JSON.parse(response.getContentText()).models || []);
+  var found = [];
+  models.forEach(function(m) {
+    var name = String(m.name || "").replace(/^models\//, "");
+    var methods = m.supportedGenerationMethods || [];
+    var match = name.match(/^gemini-(\d+(?:\.\d+)?)-flash$/);
+    if (match && methods.indexOf("generateContent") >= 0) found.push({ name: name, version: parseFloat(match[1]) });
+  });
+  found.sort(function(a, b) { return b.version - a.version; });
+  return found.map(function(f) { return f.name; });
+}
+
+function withoutThinkingConfig_(payload) {
+  var copy = JSON.parse(JSON.stringify(payload));
+  if (copy.generationConfig) delete copy.generationConfig.thinkingConfig;
+  return copy;
+}
+
 function callGeminiAPI(payload) {
   var apiKey = getGeminiApiKey();
   if (!apiKey) {
     throw new Error("Gemini API Key is missing. Set GEMINI_API_KEY in script properties.");
   }
-  
-  var models = ["gemini-2.0-flash", "gemini-1.5-flash"];
+
+  var tried = {};
   var lastError = null;
-  
-  for (var i = 0; i < models.length; i++) {
-    var modelName = models[i];
+  var allNotFound = true;
+  var fatal = false;
+
+  // Returns the text, or null when this model did not work (lastError says why).
+  function attempt(modelName, body) {
     var url = "https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent?key=" + apiKey;
-    
-    var options = {
-      method: "post",
-      contentType: "application/json",
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
-    };
-    
+    var options = { method: "post", contentType: "application/json", payload: JSON.stringify(body), muteHttpExceptions: true };
     try {
       var response = UrlFetchApp.fetch(url, options);
-      var responseCode = response.getResponseCode();
-      var responseText = response.getContentText();
-      
-      if (responseCode === 200) {
-        var result = JSON.parse(responseText);
-        if (result.candidates && result.candidates.length > 0 && 
+      var code = response.getResponseCode();
+      var text = response.getContentText();
+      if (code === 200) {
+        var result = JSON.parse(text);
+        if (result.candidates && result.candidates.length > 0 &&
             result.candidates[0].content && result.candidates[0].content.parts &&
             result.candidates[0].content.parts.length > 0) {
+          _lastGeminiModel = modelName;
+          var cache = geminiCache_();
+          if (cache) {
+            try { cache.put(GEMINI_MODEL_CACHE_KEY, modelName, 21600); } catch (e) { /* ignore cache errors */ }
+          }
           return result.candidates[0].content.parts[0].text;
         }
-      } else {
-        Logger.log("Gemini API Error with " + modelName + " (Status " + responseCode + "): " + responseText);
-        lastError = new Error("Gemini API (" + modelName + ") failed with code " + responseCode + ": " + responseText);
+        allNotFound = false;
+        lastError = new Error("Gemini API (" + modelName + ") returned no candidates (blocked or empty response)");
+        return null;
       }
+      Logger.log("Gemini API Error with " + modelName + " (Status " + code + "): " + text);
+      lastError = new Error("Gemini API (" + modelName + ") failed with code " + code + ": " + text);
+      if (code !== 404) allNotFound = false;
+      if (code === 400 && body.generationConfig && body.generationConfig.thinkingConfig) {
+        // Newer models reject the old thinkingBudget setting: retry once without it
+        return attempt(modelName, withoutThinkingConfig_(body));
+      }
+      if (code === 401 || code === 403) fatal = true; // bad or restricted API key: other models will not help
     } catch (fetchErr) {
       Logger.log("Fetch error for " + modelName + ": " + fetchErr.message);
       lastError = fetchErr;
+      allNotFound = false;
+    }
+    return null;
+  }
+
+  var candidates = geminiCandidateModels_();
+  for (var i = 0; i < candidates.length && !fatal; i++) {
+    tried[candidates[i]] = true;
+    var answer = attempt(candidates[i], payload);
+    if (answer !== null) return answer;
+  }
+
+  // Every candidate was retired/unknown: ask the API which models this key can use
+  if (!fatal && allNotFound) {
+    var cache2 = geminiCache_();
+    if (cache2) {
+      try { cache2.remove(GEMINI_MODEL_CACHE_KEY); } catch (e) { /* ignore cache errors */ }
+    }
+    var discovered = [];
+    try {
+      discovered = discoverGeminiModels_(apiKey);
+    } catch (listErr) {
+      Logger.log("Gemini ListModels failed: " + listErr.message);
+    }
+    for (var j = 0; j < discovered.length && !fatal; j++) {
+      if (tried[discovered[j]]) continue;
+      tried[discovered[j]] = true;
+      var found = attempt(discovered[j], payload);
+      if (found !== null) {
+        Logger.log("Gemini model resolved automatically: " + discovered[j] + " (set GEMINI_MODEL to pin it)");
+        return found;
+      }
     }
   }
-  
+
   throw lastError || new Error("All Gemini API model attempts failed.");
 }
 
@@ -110,8 +207,9 @@ function analyzeUserInput(text) {
     return JSON.parse(cleanedJson);
   } catch (e) {
     Logger.log("Failed to analyze user input: " + e.message);
-    // Safe fallback as food logging
+    // Fallback result: marked so callers can tell the AI did not answer (nothing is logged from it)
     return {
+      fallback: true,
       type: "food",
       food_name: text,
       calories: 350,
