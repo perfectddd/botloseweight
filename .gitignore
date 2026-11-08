@@ -2,3 +2,22 @@ node_modules/
 .clasprc.json
 project_consolidated_source.md
 preview.html
+
+# Local tooling and editor/session state (not part of the app)
+.claude/
+.vscode/
+.idea/
+
+# Secrets and credentials: never commit these
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+
+# Scratch / generated output
+*.log
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db

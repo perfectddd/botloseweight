@@ -15,14 +15,14 @@
 ### ขั้นตอนที่ 2: คัดลอกไฟล์โค้ดลงใน Apps Script
 ในหน้าต่าง Apps Script ให้สร้างไฟล์ให้มีชื่อและข้อมูลตรงกับในโฟลเดอร์นี้:
 1. **ไฟล์สคริปต์ (`Code.gs`)**: 
-   - เปลี่ยนชื่อไฟล์เริ่มต้น `รหัส.gs` หรือ `Code.gs` และวางโค้ดจากไฟล์ [Code.js](file:///C:/Users/perfe/.gemini/antigravity/scratch/line-food-tracker-gas/Code.js)
+   - เปลี่ยนชื่อไฟล์เริ่มต้น `รหัส.gs` หรือ `Code.gs` และวางโค้ดจากไฟล์ [Code.js](Code.js)
 2. **สร้างไฟล์สคริปต์เพิ่มอีก 3 ไฟล์**: กดปุ่มเครื่องหมาย **+** ข้างคำว่า "ไฟล์" เลือก **สคริปต์ (Script)**
-   - ตั้งชื่อ `Db` และวางโค้ดจาก [Db.js](file:///C:/Users/perfe/.gemini/antigravity/scratch/line-food-tracker-gas/Db.js)
-   - ตั้งชื่อ `Gemini` และวางโค้ดจาก [Gemini.js](file:///C:/Users/perfe/.gemini/antigravity/scratch/line-food-tracker-gas/Gemini.js)
-   - ตั้งชื่อ `LineBot` และวางโค้ดจาก [LineBot.js](file:///C:/Users/perfe/.gemini/antigravity/scratch/line-food-tracker-gas/LineBot.js)
+   - ตั้งชื่อ `Db` และวางโค้ดจาก [Db.js](Db.js)
+   - ตั้งชื่อ `Gemini` และวางโค้ดจาก [Gemini.js](Gemini.js)
+   - ตั้งชื่อ `LineBot` และวางโค้ดจาก [LineBot.js](LineBot.js)
 3. **สร้างไฟล์ HTML**: กดปุ่มเครื่องหมาย **+** เลือก **HTML**
    - ตั้งชื่อ `Dashboard` (ระบบจะใส่นามสกุล `.html` ให้โดยอัตโนมัติ)
-   - วางโค้ดจากไฟล์ [Dashboard.html](file:///C:/Users/perfe/.gemini/antigravity/scratch/line-food-tracker-gas/Dashboard.html)
+   - วางโค้ดจากไฟล์ [Dashboard.html](Dashboard.html)
 
 *แนะนำให้กดปุ่ม **บันทึกโครงการ (รูปแผ่นดิสก์)** ด้านบนเพื่อบันทึกไฟล์ทั้งหมด*
 
