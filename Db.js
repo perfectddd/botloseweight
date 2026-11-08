@@ -990,12 +990,23 @@ function get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs) {
  * Logs a blood test entry
  */
 function logBloodTest(lineUserId, data) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    return writeBloodTestRow_(lineUserId, data || {});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function writeBloodTestRow_(lineUserId, data) {
   updateDatabaseSchema();
   var ss = getSpreadsheet();
   var sheet = ss.getSheetByName("BloodTests");
   if (!sheet) initializeDatabase();
   sheet = ss.getSheetByName("BloodTests");
-  
+
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var dataRow = new Array(headers.length).fill("");
   

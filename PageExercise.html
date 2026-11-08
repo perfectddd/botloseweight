@@ -1,0 +1,70 @@
+    <!-- FITNESS SECTION -->
+    <div id="fitness-section">
+      <!-- WEIGHT GOAL TRACKER -->
+      <div class="glass-card">
+        <div class="row-between mb-3">
+          <h3 class="card-title">⚖️ เป้าหมายลดน้ำหนัก</h3>
+          <button class="submit-btn btn-inline" onclick="toggleAddWeightModal(true)">⚖️ บันทึกน้ำหนักวันนี้</button>
+        </div>
+        
+        <div class="weight-grid">
+          <div class="weight-stat-card">
+            <span>เริ่มโครงการ</span>
+            <strong id="start-weight">0.0 kg</strong>
+          </div>
+          <div class="weight-stat-card">
+            <span>ปัจจุบัน</span>
+            <strong id="current-weight">0.0 kg</strong>
+          </div>
+          <div class="weight-stat-card target">
+            <span>เป้าหมาย</span>
+            <strong id="target-weight">0.0 kg</strong>
+          </div>
+        </div>
+
+        <div class="weight-progress-box">
+          <div class="weight-progress-bar-label">
+            <span>ความคืบหน้าลดน้ำหนัก</span>
+            <strong id="weight-progress-percent">0%</strong>
+          </div>
+          <div class="progress-track progress-track--lg">
+            <div id="fill-weight" class="progress-fill" style="background-color: var(--color-blue); width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- Weight trend graph -->
+        <div class="chart-container">
+          <canvas id="weightChart"></canvas>
+        </div>
+      </div>
+
+      <!-- EXERCISE HISTORY LOG & PLANNER CARD -->
+      <div class="glass-card pb-3">
+        <h3 class="card-title mb-3">🏃 รายการออกกำลังกาย 7 วันย้อนหลัง</h3>
+        
+        <!-- List for exercise entries -->
+        <div id="exercises-list" class="log-list mb-4">
+          <div class="empty-message">ยังไม่มีกิจกรรมการออกกำลังกายใน 7 วันที่ผ่านมา</div>
+        </div>
+
+        <!-- Workout designer elements -->
+        <div class="divider-top" id="workout-designer-section">
+          <h4 class="text-label row-start-gap">
+            🏋️ เครื่องมือออกแบบการออกกำลังกาย
+          </h4>
+          <div class="grid-2 gap-2 mb-4">
+            <button class="submit-btn btn-soft btn-soft--blue" onclick="toggleAddExerciseModal(true)">➕ บันทึกกิจกรรม</button>
+            <button class="submit-btn btn-soft btn-soft--teal" onclick="generateAIWorkoutClick()">🤖 ให้ AI ช่วยออกแบบ</button>
+          </div>
+          
+          <div class="row-between mb-10">
+            <h4 class="text-label">📋 รูทีนส่วนตัวของฉัน</h4>
+            <button class="submit-btn btn-soft btn-soft--teal btn-soft--chip" onclick="toggleCreateRoutineModal(true)">✨ สร้างรูทีน</button>
+          </div>
+          
+          <div id="routines-list" class="log-list">
+            <div class="empty-message empty-message--compact">ยังไม่มีรูทีนออกกำลังกายส่วนตัว</div>
+          </div>
+        </div>
+      </div>
+    </div>

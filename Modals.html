@@ -1,0 +1,307 @@
+  <!-- CUSTOM HOME-MADE MEAL MODAL -->
+  <div class="modal-overlay" id="custom-meal-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2>🍲 บันทึกเมนูทำเอง</h2>
+        <button class="close-modal-btn" onclick="toggleCustomMealModal(false)">&times;</button>
+      </div>
+
+      <form id="custom-meal-form" onsubmit="saveCustomMeal(event)">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="custom-menu-name">ชื่อเมนู</label>
+            <input type="text" id="custom-menu-name" class="form-control" required maxlength="120" placeholder="เช่น ข้าวผัดอกไก่สูตรบ้านฉัน">
+          </div>
+          <div class="form-group">
+            <label for="custom-meal-type">มื้ออาหาร</label>
+            <select id="custom-meal-type" class="form-control">
+              <option value="breakfast">มื้อเช้า</option>
+              <option value="lunch">มื้อกลางวัน</option>
+              <option value="dinner">มื้อเย็น</option>
+              <option value="snack">มื้อว่าง</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="custom-ingredients">วัตถุดิบและปริมาณ</label>
+          <textarea id="custom-ingredients" class="form-control" required maxlength="2000" rows="4" placeholder="เช่น ข้าวสวย 150 กรัม, อกไก่ 120 กรัม, ไข่ 1 ฟอง"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="custom-seasonings">เครื่องปรุงและปริมาณ</label>
+          <textarea id="custom-seasonings" class="form-control" maxlength="1000" rows="3" placeholder="เช่น ซีอิ๊วขาว 1 ช้อนชา, น้ำมัน 1 ช้อนชา"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="custom-servings">สูตรนี้ทำได้กี่ที่</label>
+          <input type="number" id="custom-servings" class="form-control" required min="1" max="20" value="1">
+          <span class="form-hint">AI จะประเมินสารอาหารต่อ 1 ที่จากรายละเอียดที่กรอก</span>
+        </div>
+
+        <button type="submit" class="submit-btn">🤖 ประเมินและบันทึกเมนู</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ADD EXERCISE MODAL -->
+  <div class="modal-overlay" id="add-exercise-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>➕ บันทึกกิจกรรมออกกำลังกาย</h2>
+        <button class="close-modal-btn" onclick="toggleAddExerciseModal(false)">&times;</button>
+      </div>
+      
+      <form id="add-exercise-form" onsubmit="saveManualExercise(event)">
+        <div class="form-group">
+          <label for="ex-preset">กิจกรรมแนะนำ</label>
+          <select id="ex-preset" class="form-control" onchange="onExercisePresetChange()">
+            <option value="custom">-- ระบุกิจกรรมเอง --</option>
+            <option value="running">🏃 วิ่งจ็อกกิ้ง / วิ่งสายพาน</option>
+            <option value="walking">🚶 เดินเร็ว / เดินสายพาน</option>
+            <option value="cycling">🚴 ปั่นจักรยาน</option>
+            <option value="weight">🏋️ เวทเทรนนิ่ง / บอดี้เวท</option>
+            <option value="yoga">🧘 โยคะ / สเตรทชิ่ง</option>
+            <option value="swimming">🏊 ว่ายน้ำ</option>
+          </select>
+        </div>
+
+        <div class="form-group is-hidden" id="ex-type-group">
+          <label for="ex-type">ประเภทกิจกรรม</label>
+          <select id="ex-type" class="form-control" onchange="onExerciseTypeChange()">
+            <option value="cardio">🏃 Cardio (นาที)</option>
+            <option value="weight">🏋️ Weight Training (ครั้ง)</option>
+          </select>
+        </div>
+
+        <div class="form-group relative">
+          <label for="ex-name">ชื่อการออกกำลังกาย</label>
+          <input type="text" id="ex-name" class="form-control" required placeholder="เช่น วิ่งรอบสวนลุม หรือพิมพ์ค้นหาท่าออกกำลังกาย..." oninput="onExerciseNameInput(this.value)" autocomplete="off">
+          <div id="ex-search-results" class="autocomplete-suggestions autocomplete-suggestions--floating"></div>
+        </div>
+
+        <div class="is-hidden mb-4" id="ex-preview-container"></div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="ex-duration" id="ex-duration-label">ระยะเวลา (นาที)</label>
+            <input type="number" id="ex-duration" class="form-control" required min="1" max="300" oninput="recalculateCalories()">
+          </div>
+          <div class="form-group">
+            <label for="ex-calories">พลังงานที่เผาผลาญ (kcal)</label>
+            <input type="number" id="ex-calories" class="form-control" required min="1" max="5000">
+          </div>
+        </div>
+
+        <button type="submit" class="submit-btn">💾 บันทึกกิจกรรม</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- AI WORKOUT MODAL -->
+  <div class="modal-overlay" id="ai-workout-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2>🤖 โปรแกรมแนะนำจาก Gemini AI</h2>
+        <button class="close-modal-btn" onclick="toggleAIWorkoutModal(false)">&times;</button>
+      </div>
+      
+      <div class="text-center py-5" id="ai-workout-loading">
+        <div class="spinner spinner--center"></div>
+        <div class="text-muted text-label-plain">Gemini กำลังวิเคราะห์สัดส่วนและเป้าหมายของคุณเพื่อคำนวณรูทีนที่เหมาะสม...</div>
+      </div>
+
+      <div class="is-hidden" id="ai-workout-result">
+        <!-- Tabs switcher for AI options (generated dynamically by day) -->
+        <div class="tab-strip" id="ai-option-tabs"></div>
+
+        <div class="panel-soft">
+          <h3 class="stat-highlight" id="ai-routine-name">ชื่อรูทีน</h3>
+          <p class="text-muted text-sm leading-snug" id="ai-routine-desc">รายละเอียดคำแนะนำ</p>
+        </div>
+
+        <h4 class="text-muted text-sm fw-600 mb-2">รายการออกกำลังกายในชุดนี้:</h4>
+        <div id="ai-exercises-list" class="log-list log-list--compact">
+          <!-- items -->
+        </div>
+
+        <div class="grid-2 gap-3">
+          <button class="submit-btn btn--violet mt-0" onclick="saveAIRoutineAsCustom()">💾 เซฟลงรูทีน</button>
+          <button class="submit-btn mt-0" onclick="logAIRoutineNow()">⚡ บันทึกประวัติ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CREATE ROUTINE MODAL -->
+  <div class="modal-overlay" id="create-routine-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2>✨ สร้างรูทีนออกกำลังกายใหม่</h2>
+        <button class="close-modal-btn" onclick="toggleCreateRoutineModal(false)">&times;</button>
+      </div>
+      
+      <form id="create-routine-form" onsubmit="saveCustomRoutine(event)">
+        <div class="form-group">
+          <label for="routine-name-input">ชื่อรูทีนส่วนตัว</label>
+          <input type="text" id="routine-name-input" class="form-control" required placeholder="เช่น เบิร์นหน้าท้องตอนเช้า">
+        </div>
+
+        <div class="row-between mb-2">
+          <label class="text-muted text-sm fw-600 m-0">รายการกิจกรรมย่อย</label>
+          <button type="button" class="submit-btn btn-inline btn-inline--sm" onclick="addExerciseRowToForm()">➕ เพิ่มกิจกรรม</button>
+        </div>
+
+        <div class="builder-rows" id="routine-builder-rows">
+          <!-- dynamic rows -->
+        </div>
+
+        <button type="submit" class="submit-btn">💾 บันทึกรูทีนนี้</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ADD WEIGHT MODAL -->
+  <div class="modal-overlay" id="add-weight-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>⚖️ บันทึกน้ำหนักวันนี้</h2>
+        <button class="close-modal-btn" onclick="toggleAddWeightModal(false)">&times;</button>
+      </div>
+      
+      <form id="add-weight-form" onsubmit="saveManualWeight(event)">
+        <div class="form-group">
+          <label for="weight-input">น้ำหนักตัวปัจจุบัน (กก.)</label>
+          <input type="number" id="weight-input" step="0.1" class="form-control" required placeholder="ตัวอย่าง: 72.5" min="20" max="250">
+        </div>
+        
+        <button type="submit" class="submit-btn">💾 บันทึกน้ำหนัก</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- CONFIRM BLOOD TEST MODAL -->
+  <div class="modal-overlay" id="confirm-blood-test-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2>🩸 ยืนยันผลตรวจเลือดของคุณ</h2>
+        <button class="close-modal-btn" onclick="toggleConfirmBloodTestModal(false)">&times;</button>
+      </div>
+      
+      <form id="confirm-blood-test-form" onsubmit="saveBloodTestConfirmation(event)">
+        <p class="text-muted text-11 mb-3 leading-snug">
+          เราตรวจพบค่าเคมีแพทย์หลักจากใบผลตรวจเลือดของคุณ โปรดทบทวนตัวเลขและแก้ไขจุดที่สแกนผิดพลาดก่อนกดยืนยันบันทึกข้อมูลเข้าระบบ
+        </p>
+        
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-sugar">ระดับน้ำตาลสะสม/FBS (mg/dL)</label>
+            <input type="number" id="bt-sugar" step="0.1" class="form-control" placeholder="เช่น 95">
+          </div>
+          <div class="form-group">
+            <label for="bt-cholesterol">คอเลสเตอรอลรวม (TC) (mg/dL)</label>
+            <input type="number" id="bt-cholesterol" step="0.1" class="form-control" placeholder="เช่น 200">
+          </div>
+        </div>
+        
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-triglycerides">ไตรกลีเซอไรด์ (TG) (mg/dL)</label>
+            <input type="number" id="bt-triglycerides" step="0.1" class="form-control" placeholder="เช่น 130">
+          </div>
+          <div class="form-group">
+            <label for="bt-hdl">ไขมันดี (HDL) (mg/dL)</label>
+            <input type="number" id="bt-hdl" step="0.1" class="form-control" placeholder="เช่น 55">
+          </div>
+        </div>
+        
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-ldl">ไขมันเลว (LDL) (mg/dL)</label>
+            <input type="number" id="bt-ldl" step="0.1" class="form-control" placeholder="เช่น 120">
+          </div>
+          <div class="form-group">
+            <label for="bt-uric">กรดยูริก (Uric Acid) (mg/dL)</label>
+            <input type="number" id="bt-uric" step="0.1" class="form-control" placeholder="เช่น 6.0">
+          </div>
+        </div>
+        
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-bun">BUN (ค่าของเสียในเลือด) (mg/dL)</label>
+            <input type="number" id="bt-bun" step="0.1" class="form-control" placeholder="เช่น 12">
+          </div>
+          <div class="form-group">
+            <label for="bt-creatinine">Creatinine (mg/dL)</label>
+            <input type="number" id="bt-creatinine" step="0.01" class="form-control" placeholder="เช่น 0.8">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-test-date">วันที่ตรวจ</label>
+            <input type="date" id="bt-test-date" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-fasting">งดอาหาร (ชั่วโมง)</label>
+            <input type="number" id="bt-fasting" min="0" max="72" step="0.5" class="form-control" placeholder="เช่น 8">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-hba1c">HbA1c (%)</label>
+            <input type="number" id="bt-hba1c" min="0" max="30" step="0.1" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-egfr">eGFR</label>
+            <input type="number" id="bt-egfr" min="0" max="250" step="0.1" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-potassium">โพแทสเซียม</label>
+            <input type="number" id="bt-potassium" min="0" max="20" step="0.01" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-phosphorus">ฟอสฟอรัส</label>
+            <input type="number" id="bt-phosphorus" min="0" max="1000" step="0.1" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bt-ast">AST (U/L)</label>
+            <input type="number" id="bt-ast" min="0" max="5000" step="0.1" class="form-control">
+          </div>
+          <div class="form-group">
+            <label for="bt-alt">ALT (U/L)</label>
+            <input type="number" id="bt-alt" min="0" max="5000" step="0.1" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="bt-notes">หมายเหตุจากใบตรวจ/แพทย์</label>
+          <textarea id="bt-notes" class="form-control" maxlength="500" rows="2"></textarea>
+        </div>
+        
+        <button type="submit" class="submit-btn">💾 ยืนยันบันทึกผลแล็บ</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- CHATBOT WIDGET -->
+  <div class="chat-fab" onclick="toggleChatPanel(true)">💬</div>
+  <div class="chat-panel" id="chat-panel">
+    <div class="chat-header-widget">
+      <div class="chat-title-widget">🤖 โค้ชบอทส่วนตัว</div>
+      <button class="chat-close-widget" onclick="toggleChatPanel(false)">&times;</button>
+    </div>
+    <div class="chat-messages-widget" id="chat-messages">
+      <div class="chat-msg-widget bot">สวัสดีค่ะ! ฉันคือโค้ชบอทส่วนตัวของคุณ ยินดีที่ได้คุยด้วยนะคะ มีอะไรเกี่ยวกับอาหาร การออกกำลังกาย หรือสุขภาพที่อยากปรึกษา ถามได้เลยค่ะ 🍎</div>
+    </div>
+    <div class="chat-input-area-widget">
+      <input type="text" class="chat-input-widget" id="chat-input" placeholder="พิมพ์ข้อความที่นี่..." onkeydown="if(event.key === 'Enter') sendChatMessage()">
+      <button class="chat-send-btn-widget" onclick="sendChatMessage()">➔</button>
+    </div>
+  </div>
+

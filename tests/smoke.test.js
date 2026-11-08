@@ -199,6 +199,169 @@ function testSendFlexFoodLogSchema() {
   validateNode(sentMessage.contents.footer, "footer");
 }
 
+function testBloodTestWriteHoldsLock() {
+  let lockHeld = false;
+  let releases = 0;
+  let appended = null;
+  const headers = ["timestamp", "line_user_id", "sugar", "ldl", "notes"];
+  const sheet = {
+    getLastColumn: () => headers.length,
+    getRange: () => ({ getValues: () => [headers] }),
+    appendRow(row) {
+      assert.equal(lockHeld, true, "BloodTests row must be written while holding the script lock");
+      appended = row;
+    }
+  };
+  const context = load("Db.js", {
+    LockService: {
+      getScriptLock: () => ({
+        waitLock() { lockHeld = true; },
+        releaseLock() { lockHeld = false; releases++; }
+      })
+    },
+    Logger: { log() {} },
+    console
+  });
+  context.getSpreadsheet = () => ({ getSheetByName: () => sheet });
+  context.updateDatabaseSchema = () => {};
+
+  assert.equal(context.logBloodTest("\"U1\"", { sugar: "95", ldl: 140, notes: "fasting" }), true);
+  assert.equal(releases, 1);
+  assert.equal(lockHeld, false);
+  assert.equal(appended[1], "U1", "user id must be sanitised");
+  assert.equal(appended[2], 95);
+  assert.equal(appended[3], 140);
+  assert.equal(appended[4], "fasting");
+}
+
+function testClassifyValue() {
+  const ctx = load("HealthRules.js", { console });
+
+  // Unmeasured / legacy zero values
+  assert.equal(ctx.classifyValue("ldl", 0).level, "none");
+  assert.equal(ctx.classifyValue("ldl", "").level, "none");
+  assert.equal(ctx.classifyValue("ldl", "abc").level, "none");
+  assert.equal(ctx.classifyValue("unknown_metric", 5).label, "ไม่มีเกณฑ์");
+
+  // Band boundaries
+  assert.equal(ctx.classifyValue("sugar", 99).level, "ok");
+  assert.equal(ctx.classifyValue("sugar", 100).level, "warn");
+  assert.equal(ctx.classifyValue("sugar", 126).level, "high");
+  assert.equal(ctx.classifyValue("sugar", 65).label, "ต่ำ");
+  assert.equal(ctx.classifyValue("ldl", 129).level, "ok");
+  assert.equal(ctx.classifyValue("ldl", 190).level, "danger");
+  assert.equal(ctx.classifyValue("egfr", 95).level, "ok");
+  assert.equal(ctx.classifyValue("egfr", 45).label, "ไตเสื่อมระยะ 3");
+  assert.equal(ctx.classifyValue("potassium", 5.0).level, "ok");
+  assert.equal(ctx.classifyValue("potassium", 6.2).level, "danger");
+
+  // Gender-specific ranges
+  assert.equal(ctx.classifyValue("hdl", 45, { gender: "male" }).level, "ok");
+  assert.equal(ctx.classifyValue("hdl", 45, { gender: "female" }).level, "high");
+  assert.equal(ctx.classifyValue("hemoglobin", 12.5, { gender: "male" }).level, "warn");
+  assert.equal(ctx.classifyValue("hemoglobin", 12.5, { gender: "female" }).level, "ok");
+  assert.equal(ctx.classifyValue("uric_acid", 6.5, { gender: "FEMALE" }).level, "high");
+
+  const r = ctx.classifyValue("ldl", "150.5");
+  assert.equal(r.value, 150.5);
+  assert.equal(r.unit, "mg/dL");
+  assert.equal(r.th, "LDL (ไขมันเลว)");
+}
+
+function testClassifyBloodPressure() {
+  const ctx = load("HealthRules.js", { console });
+  const k = (s, d) => ctx.classifyBloodPressure(s, d).key;
+
+  assert.equal(k(115, 75), "optimal");
+  assert.equal(k(125, 75), "normal");
+  assert.equal(k(119, 84), "normal");
+  assert.equal(k(139, 89), "high_normal");
+  assert.equal(k(140, 70), "grade1");
+  assert.equal(k(120, 90), "grade1");
+  assert.equal(k(165, 95), "grade2");
+  assert.equal(k(179, 109), "grade2");
+  assert.equal(k(180, 80), "grade3");
+  assert.equal(k(130, 110), "grade3");
+  assert.equal(k(85, 55), "low");
+  assert.equal(k(85, 88), "high_normal", "a high diastolic must win over a low systolic");
+  assert.equal(k(0, 80), "none");
+  assert.equal(k("", ""), "none");
+  assert.equal(ctx.classifyBloodPressure(185, 115).isCrisis, true);
+  assert.equal(ctx.classifyBloodPressure(150, 95).isCrisis, false);
+  assert.equal(ctx.worseHealthLevel("ok", "danger"), "danger");
+  assert.equal(ctx.worseHealthLevel("warn", "none"), "warn");
+}
+
+function testClientHealthRulesScriptMatchesServer() {
+  const server = load("HealthRules.js", { console });
+  const client = vm.createContext({});
+  vm.runInContext(server.getClientHealthRulesScript(), client);
+  [["ldl", 150], ["hdl", 45, { gender: "female" }], ["egfr", 50], ["sugar", 0]].forEach(args => {
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(client.classifyValue(...args))),
+      JSON.parse(JSON.stringify(server.classifyValue(...args)))
+    );
+  });
+  assert.equal(client.classifyBloodPressure(150, 95).key, "grade1");
+  assert.ok(!/<\/script/i.test(server.getClientHealthRulesScript()), "injected script must not close the script tag");
+}
+
+function testDashboardTemplateAssembles() {
+  const { render } = require(path.join(root, "tools", "render-preview.js"));
+  const html = render();
+
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  assert.ok(scripts.length >= 3, "expected config, health rules and app scripts");
+  scripts.forEach((code, i) => new vm.Script(code, { filename: "inline-script-" + i }));
+
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]));
+  const appScript = fs.readFileSync(path.join(root, "AppScript.html"), "utf8");
+  // Ids built in JS templates at runtime are allowed to be absent from the static markup.
+  const dynamic = /^(ai-|builder-|routine-|chat-msg|edit-)/;
+  const missing = [...appScript.matchAll(/getElementById\("([a-zA-Z0-9_-]+)"\)/g)]
+    .map(m => m[1])
+    .filter(id => !ids.has(id) && !dynamic.test(id));
+  assert.deepEqual([...new Set(missing)], [], "AppScript references ids missing from the Dashboard markup");
+
+  ["home", "food", "health", "exercise", "profile"].forEach(p => {
+    assert.ok(ids.has("page-" + p), "missing page section " + p);
+    assert.ok(ids.has("nav-" + p), "missing nav item " + p);
+  });
+}
+
+function testDoGetPassesWhitelistedPage() {
+  let template = null;
+  const context = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => "" }) },
+    Logger: { log() {} },
+    console,
+    HtmlService: {
+      XFrameOptionsMode: { ALLOWALL: "ALLOWALL" },
+      createTemplateFromFile: () => {
+        template = {
+          evaluate() {
+            return { setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } };
+          }
+        };
+        return template;
+      }
+    }
+  };
+  load("Code.js", context);
+
+  context.doGet({ parameter: { userId: "U1", page: "health" } });
+  assert.equal(template.urlPage, "health");
+  assert.equal(template.debugConsole, false);
+
+  context.doGet({ parameter: { userId: "U1", page: "<script>" } });
+  assert.equal(template.urlPage, "home");
+
+  context.doGet({ parameter: { "liff.state": "?userId=U2&page=exercise", vconsole: "1" } });
+  assert.equal(template.urlUserId, "U2");
+  assert.equal(template.urlPage, "exercise");
+  assert.equal(template.debugConsole, true);
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -206,6 +369,12 @@ testUnsupportedImageDoesNotCreateLog();
 testCustomMealLogging();
 testSendLineMessagePreservesQuota();
 testSendFlexFoodLogSchema();
-console.log("Smoke tests passed (7/7)");
+testBloodTestWriteHoldsLock();
+testClassifyValue();
+testClassifyBloodPressure();
+testClientHealthRulesScriptMatchesServer();
+testDashboardTemplateAssembles();
+testDoGetPassesWhitelistedPage();
+console.log("Smoke tests passed (13/13)");
 
 

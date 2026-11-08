@@ -4,6 +4,17 @@
  * Implements doPost (LINE Webhook), doGet (Dashboard Renderer), and server-side RPC functions.
  */
 
+/** Pages the Dashboard router understands (?page=<name>). */
+var DASHBOARD_PAGES = ["home", "food", "health", "exercise", "profile"];
+
+/**
+ * Inlines another HTML file into the Dashboard template (<?!= include("Name"); ?>).
+ * Partials are static HTML; only Dashboard.html itself contains scriptlets.
+ */
+function include(filename) {
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
 /**
  * Renders the LIFF Dashboard Web App
  */
@@ -36,7 +47,8 @@ function doGet(e) {
   
   var userId = "";
   var displayName = "";
-  
+  var page = "";
+
   // Parse parameters from query string
   if (e && e.parameter) {
     if (e.parameter.userId) {
@@ -44,6 +56,9 @@ function doGet(e) {
     }
     if (e.parameter.displayName) {
       displayName = e.parameter.displayName;
+    }
+    if (e.parameter.page) {
+      page = e.parameter.page;
     }
     
     // LINE LIFF encodes query parameters inside the "liff.state" parameter during redirects.
@@ -64,6 +79,8 @@ function doGet(e) {
               userId = val;
             } else if (key === "displayName") {
               displayName = val;
+            } else if (key === "page" && !page) {
+              page = val;
             }
           }
         }
@@ -83,7 +100,9 @@ function doGet(e) {
   // Pass query parameters to the HTML template (avoids LIFF init hanging inside sandboxed iframe on mobile)
   template.urlUserId = userId;
   template.urlDisplayName = displayName;
-  
+  template.urlPage = DASHBOARD_PAGES.indexOf(page) >= 0 ? page : "home";
+  template.debugConsole = !!(e && e.parameter && e.parameter.vconsole === "1");
+
   return template.evaluate()
     .setTitle("LINE Food Tracker Dashboard")
     .addMetaTag("viewport", "width=device-width, initial-scale=1.0")

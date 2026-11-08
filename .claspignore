@@ -2,3 +2,6 @@ tests/**
 .git/**
 .codex/**
 *.md
+tools/**
+.claude/**
+preview.html

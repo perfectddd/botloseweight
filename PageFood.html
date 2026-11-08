@@ -1,0 +1,153 @@
+    <!-- FOOD SECTION -->
+    <div id="food-section">
+      <div class="row-end mb-10">
+        <button type="button" class="submit-btn btn-inline btn-inline--md" onclick="toggleCustomMealModal(true)">🍲 เพิ่มเมนูทำเอง</button>
+      </div>
+      <!-- MACRONUTRIENTS PROGRESS -->
+      <div class="glass-card">
+        <h3 class="card-title mb-3">สารอาหารหลักประจำวัน</h3>
+        <div class="macros-section">
+          
+          <!-- Protein -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-teal"></span>โปรตีน (Protein)
+              </span>
+              <span class="macro-val"><span id="current-protein">0</span> / <strong id="target-protein">120g</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-protein" class="progress-fill" style="background-color: var(--color-teal); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-protein">ต้องกินอีก 0 g</div>
+          </div>
+          
+          <!-- Carbs -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-dark-blue"></span>คาร์โบไฮเดรต (Carbs)
+              </span>
+              <span class="macro-val"><span id="current-carbs">0</span> / <strong id="target-carbs">250g</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-carbs" class="progress-fill" style="background-color: var(--color-dark-blue); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-carbs">ต้องกินอีก 0 g</div>
+          </div>
+          
+          <!-- Fat -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-amber"></span>ไขมัน (Fat)
+              </span>
+              <span class="macro-val"><span id="current-fat">0</span> / <strong id="target-fat">65g</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-fat" class="progress-fill" style="background-color: var(--color-amber); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-fat">ต้องกินอีก 0 g</div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- DAILY CONTROLLED NUTRIENTS -->
+      <div class="glass-card">
+        <h3 class="card-title mb-3">สารอาหารที่ต้องควบคุมประจำวัน</h3>
+        <div class="macros-section">
+          
+          <!-- Sugar -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-orange"></span>น้ำตาล (Sugar)
+              </span>
+              <span class="macro-val"><span id="current-sugar">0</span> / <strong id="target-sugar">24g</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-sugar" class="progress-fill" style="background-color: var(--color-orange); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-sugar">เหลือโควตาอีก 24 g</div>
+          </div>
+          
+          <!-- Sodium -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-danger"></span>โซเดียม (Sodium)
+              </span>
+              <span class="macro-val"><span id="current-sodium">0</span> / <strong id="target-sodium">2,000mg</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-sodium" class="progress-fill" style="background-color: var(--color-danger); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-sodium">เหลือโควตาอีก 2,000 mg</div>
+          </div>
+          
+          <!-- Cholesterol -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-violet"></span>คอเลสเตอรอล (Cholesterol)
+              </span>
+              <span class="macro-val"><span id="current-cholesterol">0</span> / <strong id="target-cholesterol">300mg</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-cholesterol" class="progress-fill" style="background-color: var(--color-violet); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-cholesterol">เหลือโควตาอีก 300 mg</div>
+          </div>
+          
+          <!-- Phosphorus -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-blue"></span>ฟอสฟอรัส (Phosphorus)
+              </span>
+              <span class="macro-val"><span id="current-phosphorus">0</span> / <strong id="target-phosphorus">800mg</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-phosphorus" class="progress-fill" style="background-color: var(--color-blue); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-phosphorus">เหลือโควตาอีก 800 mg</div>
+          </div>
+          
+          <!-- Potassium -->
+          <div class="macro-bar-container">
+            <div class="macro-info">
+              <span class="macro-title">
+                <span class="macro-dot bg-amber"></span>โพแทสเซียม (Potassium)
+              </span>
+              <span class="macro-val"><span id="current-potassium">0</span> / <strong id="target-potassium">2,000mg</strong></span>
+            </div>
+            <div class="progress-track">
+              <div id="fill-potassium" class="progress-fill" style="background-color: var(--color-amber); width: 0%;"></div>
+            </div>
+            <div class="macro-remaining-label" id="remaining-potassium">เหลือโควตาอีก 2,000 mg</div>
+          </div>
+
+
+        </div>
+      </div>
+
+      <!-- FOOD HISTORY LOG CARD -->
+      <div class="glass-card pb-3">
+        <div class="row-between gap-3 mb-3">
+          <h3 class="card-title">🍳 รายการอาหารที่บันทึกวันนี้</h3>
+          <button class="submit-btn btn-inline" onclick="toggleCustomMealModal(true)">➕ เมนูทำเอง</button>
+        </div>
+        <div id="meals-list" class="log-list">
+          <div class="empty-message">ยังไม่มีรายการอาหารที่บันทึกสำหรับวันนี้</div>
+        </div>
+      </div>
+
+      <!-- 7-DAY CALORIE HISTORY -->
+      <div class="glass-card">
+        <h3 class="card-title mb-3">📊 แนวโน้มแคลอรี 7 วันย้อนหลัง</h3>
+        <div class="chart-container chart-container--sm">
+          <canvas id="calorieHistoryChart"></canvas>
+        </div>
+      </div>
+    </div>

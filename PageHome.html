@@ -1,0 +1,59 @@
+    <!-- CALORIE SUMMARY CARD (Overview, always shown) -->
+    <div class="glass-card">
+      <div class="calorie-summary-section">
+        
+        <!-- Animated Circular Progress Ring -->
+        <div class="progress-ring-container">
+          <svg width="140" height="140">
+            <circle class="progress-ring-track" stroke="#E2E8F0" stroke-width="10" fill="transparent" r="58" cx="70" cy="70" />
+            <circle id="progress-circle" class="progress-ring-circle" stroke="var(--color-teal)" stroke-width="10" stroke-linecap="round" fill="transparent" r="58" cx="70" cy="70" stroke-dasharray="364.4" stroke-dashoffset="364.4" />
+          </svg>
+          <div class="progress-ring-label">
+            <div class="net-cal" id="net-calories">0</div>
+            <div class="net-desc">Net Kcal</div>
+            <div class="target-cal" id="target-calories">Goal: 2000</div>
+          </div>
+        </div>
+        
+        <!-- Stats breakdown -->
+        <div class="calorie-stats">
+          <div class="stat-row consumed">
+            <span>Consumed (กิน)</span>
+            <strong id="consumed-calories">0 kcal</strong>
+          </div>
+          <div class="stat-row burned">
+            <span>Burned (เบิร์น)</span>
+            <strong id="burned-calories">0 kcal</strong>
+          </div>
+          <div class="stat-row remaining">
+            <span>Remaining (เหลือ)</span>
+            <strong id="remaining-calories">0 kcal</strong>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- TODAY TILES: quick status for each area; tap to open that page -->
+    <div class="tile-grid">
+      <button type="button" class="tile" onclick="showPage('food')">
+        <span class="tile__label">🍽️ อาหารวันนี้</span>
+        <strong class="tile__value" id="home-tile-food">-</strong>
+        <span class="tile__hint">kcal ที่กินแล้ว</span>
+      </button>
+      <button type="button" class="tile" onclick="showPage('exercise')">
+        <span class="tile__label">🔥 ออกกำลังกาย</span>
+        <strong class="tile__value" id="home-tile-exercise">-</strong>
+        <span class="tile__hint">kcal ที่เผาผลาญวันนี้</span>
+      </button>
+      <button type="button" class="tile" onclick="showPage('exercise')">
+        <span class="tile__label">⚖️ น้ำหนัก</span>
+        <strong class="tile__value" id="home-tile-weight">-</strong>
+        <span class="tile__hint" id="home-tile-weight-hint">กก.</span>
+      </button>
+      <button type="button" class="tile" onclick="showPage('health')">
+        <span class="tile__label">🩸 ผลเลือดล่าสุด</span>
+        <strong class="tile__value" id="home-tile-blood">-</strong>
+        <span class="tile__hint" id="home-tile-blood-hint">ยังไม่มีข้อมูล</span>
+      </button>
+    </div>

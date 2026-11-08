@@ -1,0 +1,32 @@
+    <!-- HEALTH PAGE: blood pressure (phase 1) + blood tests (phase 2) -->
+    <div class="page-title">
+      <h2>สุขภาพ</h2>
+      <p>ความดันโลหิตและผลตรวจเลือด</p>
+    </div>
+
+    <!-- BLOOD PRESSURE (placeholder until phase 1) -->
+    <div class="glass-card">
+      <div class="card-head">
+        <h3 class="card-title">❤️ ความดันโลหิต</h3>
+        <span class="chip chip--none">เร็ว ๆ นี้</span>
+      </div>
+      <p class="text-muted text-sm">
+        เร็ว ๆ นี้จะบันทึกได้โดยพิมพ์ในแชต เช่น <strong>ความดัน 135/85 ชีพจร 72</strong>
+        หรือส่งรูปหน้าจอเครื่องวัด แล้วดูกราฟแนวโน้มได้ในหน้านี้
+      </p>
+    </div>
+
+    <!-- BLOOD TESTS -->
+    <div class="glass-card">
+      <div class="card-head">
+        <h3 class="card-title">🩸 ผลตรวจเลือดล่าสุด</h3>
+        <button type="button" class="btn btn--sm btn--primary" onclick="openManualBloodTestEdit()">✏️ แก้ไขผลเลือด</button>
+      </div>
+      <div id="settings-blood-summary" class="blood-grid">
+        <div class="empty-message span-all">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>
+      </div>
+      <p class="text-muted text-xs mt-3">
+        เกณฑ์อ้างอิงทั่วไปสำหรับผู้ใหญ่ ใช้ประกอบการดูแลตัวเอง ไม่ใช่การวินิจฉัย
+        หากต่างจากช่วงอ้างอิงในใบแล็บ ให้ยึดตามใบแล็บ
+      </p>
+    </div>
