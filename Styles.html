@@ -1554,6 +1554,30 @@
 
     /* Skeleton shown on first load (the spinner stays for later actions) */
     #loading-text { max-width: 420px; padding: 0 24px; text-align: center; line-height: 1.6; }
+    /* Progress line shown while loading: stage and seconds, so a slow phone is not a silent blank */
+    .load-status {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 28px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-secondary);
+      z-index: 1;
+    }
+    .load-retry {
+      margin-top: 12px;
+      min-height: 44px;
+      padding: 0 20px;
+      border: 1.5px solid var(--color-teal-dark);
+      border-radius: 12px;
+      background: var(--card-bg);
+      color: var(--accent-text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
     .skeleton-wrap { display: none; width: 100%; max-width: 480px; padding: 16px; position: absolute; top: 0; }
     #loading-screen.is-initial { justify-content: flex-start; }
     #loading-screen.is-initial .skeleton-wrap { display: block; }

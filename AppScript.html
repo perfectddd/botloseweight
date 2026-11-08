@@ -14,22 +14,51 @@
         .replace(/'/g, "&#39;");
     }
 
+    // Progress line under the skeleton: current stage + seconds since the page started
+    var pageStart = Date.now();
+    var loadStage = "เริ่มโหลดแดชบอร์ด";
+    var loadStatusTimer = null;
+
+    function updateLoadStatus() {
+      var el = document.getElementById("load-status");
+      if (el) el.textContent = loadStage + " · " + Math.round((Date.now() - pageStart) / 1000) + " วินาที";
+    }
+
+    function setLoadStage(text) {
+      loadStage = text;
+      updateLoadStatus();
+      console.log("[load " + Math.round(Date.now() - pageStart) + "ms] " + text);
+    }
+
+    function stopLoadStatus() {
+      clearInterval(loadStatusTimer);
+      var el = document.getElementById("load-status");
+      if (el) el.style.display = "none";
+    }
+
+    function retryLoad() {
+      window.location.reload();
+    }
+
     // 1. Initialize LIFF App
     document.addEventListener("DOMContentLoaded", function() {
       showPage(APP_CONFIG.initialPage, { scroll: false });
+      loadStatusTimer = setInterval(updateLoadStatus, 1000);
+      setLoadStage("เปิดหน้าแล้ว กำลังตรวจรหัสผู้ใช้");
 
-      // Set a timeout of 15 seconds to detect if initialization is stuck
+      // After 20 seconds explain what is happening instead of staying silent; loading carries on in the background
       initTimeout = setTimeout(function() {
         var loadingText = document.getElementById("loading-text");
-        if (loadingText) {
-          document.getElementById("loading-screen").classList.remove("is-initial");
-          loadingText.innerHTML = 
-            `<span style="color: var(--color-danger); font-weight:bold;">เชื่อมต่อระบบล่าช้า...</span><br><br>` +
-            `<button onclick="fallbackToMock()" style="background:linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%);color:white;border:none;padding:10px 20px;border-radius:12px;font-size:13px;font-weight:600;margin-top:10px;cursor:pointer;box-shadow:0 4px 10px rgba(29,78,216,0.3);">` +
-            `เปิดโหมดจำลอง (Mock Mode)</button><br><br>` +
-            `<p style="font-size:11px;color:var(--text-secondary);line-height:1.4;margin-top:5px;">หากต้องการดูรายงานข้อผิดพลาด ให้เปิดลิงก์ Dashboard โดยเติม <strong>&amp;vconsole=1</strong> ต่อท้าย แล้วแตะปุ่ม vConsole ที่มุมขวาล่าง</p>`;
-        }
-      }, 15000);
+        if (!loadingText) return;
+        document.getElementById("loading-screen").classList.remove("is-initial");
+        var onServer = typeof google !== "undefined" && google.script && google.script.run;
+        loadingText.innerHTML =
+          '<span style="color: var(--color-danger); font-weight: 700;">โหลดนานกว่าปกติ</span><br>' +
+          'ขั้นตอนล่าสุด: ' + escapeHtml(loadStage) + '<br>' +
+          'ถ้ายังไม่ขึ้น ลองกด "ลองใหม่" หรือปิดแล้วเปิดลิงก์จากแชต LINE ใหม่<br>' +
+          '<button type="button" class="load-retry" onclick="retryLoad()">ลองใหม่</button>' +
+          (onServer ? "" : '<br><button type="button" class="load-retry" onclick="fallbackToMock()">เปิดโหมดจำลอง</button>');
+      }, 20000);
 
       try {
         // Read injected template parameters first (prevents iframe LIFF SDK handshake hangs on mobile)
@@ -147,6 +176,7 @@
 
     function showError(msg) {
       // The first-load skeleton hides the message area; lift it so the user sees what went wrong
+      stopLoadStatus();
       document.getElementById("loading-screen").classList.remove("is-initial");
       var spinner = document.querySelector("#loading-screen .spinner");
       if (spinner) spinner.style.display = "none";
@@ -164,8 +194,11 @@
       }
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         console.log("Executing google.script.run.getCombinedDashboardData server-side...");
+        var serverCallStart = Date.now();
+        setLoadStage("กำลังดึงข้อมูลจาก Google Sheets");
         google.script.run
           .withSuccessHandler(function(data) {
+            setLoadStage("เซิร์ฟเวอร์ตอบแล้ว (" + Math.round((Date.now() - serverCallStart) / 100) / 10 + " วินาที) กำลังแสดงผล");
             if (!data || !data.summary) {
               // google.script.run gives null when the server result cannot be serialised
               clearTimeout(initTimeout);
@@ -183,6 +216,7 @@
           })
           .withFailureHandler(function(err) {
             clearTimeout(initTimeout); // Clear stuck detection timeout
+            stopLoadStatus();
             console.error("Server API Error", err);
             showError("ล้มเหลวในการดึงข้อมูลจาก Google Sheets: " + (err.message || err));
           })
@@ -471,6 +505,8 @@
           document.getElementById("loading-screen").style.display = "none";
           document.getElementById("app-content").classList.add("ready");
           document.getElementById("loading-screen").classList.remove("is-initial");
+          stopLoadStatus();
+          console.log("[load " + Math.round(Date.now() - pageStart) + "ms] dashboard shown");
         }, 400);
       } catch (err) {
         console.error("renderDashboard error", err);

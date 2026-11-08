@@ -2144,6 +2144,21 @@ function testDashboardRejectsNullServerResult() {
     "a null result (what google.script.run gives for non-serialisable data) must be reported before data.summary is read");
 }
 
+function testSlowLoadShowsProgressAndRetryNotMock() {
+  const src = fs.readFileSync(path.join(root, "AppScript.html"), "utf8");
+  const dash = fs.readFileSync(path.join(root, "Dashboard.html"), "utf8");
+  assert.ok(dash.indexOf('id="load-status"') >= 0, "loading screen needs a visible progress line");
+  const start = src.indexOf("initTimeout = setTimeout(");
+  const block = src.slice(start, src.indexOf("}, 20000);", start));
+  assert.ok(start > 0 && block.length > 0, "slow-load handler must exist (20s)");
+  assert.ok(block.indexOf('classList.remove("is-initial")') >= 0, "slow-load message must not stay hidden behind the skeleton");
+  assert.ok(block.indexOf("retryLoad()") >= 0, "slow-load message must offer a retry button");
+  assert.ok(block.indexOf("onServer ? \"\"") >= 0, "mock-mode button must not be offered on the deployed page");
+  assert.ok(src.indexOf("function stopLoadStatus") >= 0 && src.split("stopLoadStatus();").length >= 4,
+    "progress timer must stop on success and on error");
+}
+
+testSlowLoadShowsProgressAndRetryNotMock();
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -2201,6 +2216,6 @@ testDashboardDataPathWithRealisticSheets();
 testDashboardShowsLoadErrorsAndNeverRegistersMockUser();
 testDashboardPayloadSurvivesDateCellsFromSheets();
 testDashboardRejectsNullServerResult();
-console.log("Smoke tests passed (57/57)");
+console.log("Smoke tests passed (58/58)");
 
 
