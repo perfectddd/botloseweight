@@ -784,7 +784,8 @@ function getDailySummary(lineUserId) {
   
   var target = parseInt(user.daily_calorie_target || 2000);
   var calorieHistory = get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs);
-  var bloodTest = getLatestBloodTest(lineUserId);
+  var bloodTestHistory = getBloodTestHistory(lineUserId);
+  var bloodTest = bloodTestHistory.length ? bloodTestHistory[bloodTestHistory.length - 1] : null;
   var bloodPressure = getBloodPressureOverview(lineUserId);
   var nutritionTargets = getNutritionTargets(user, bloodTest, target, bloodPressure);
   
@@ -826,6 +827,7 @@ function getDailySummary(lineUserId) {
     weightHistory: userWeightLogs,
     calorieHistory: calorieHistory,
     bloodTest: bloodTest,
+    bloodTestHistory: bloodTestHistory,
     bloodPressure: bloodPressure
   };
 }
@@ -1016,99 +1018,163 @@ function logBloodTest(lineUserId, data) {
   }
 }
 
-function writeBloodTestRow_(lineUserId, data) {
+/** Lab values stored per BloodTests row (snake_case sheet headers). */
+var BLOOD_TEST_LAB_KEYS = [
+  "sugar", "hba1c", "cholesterol", "triglycerides", "hdl", "ldl", "uric_acid",
+  "bun", "creatinine", "egfr", "potassium", "phosphorus", "ast", "alt",
+  "hemoglobin", "wbc", "platelets"
+];
+
+/** Positive number, or "" so an unmeasured lab stays blank in the sheet (not 0). */
+function labCellValue_(value) {
+  var num = parseFloat(value);
+  return isFinite(num) && num > 0 ? num : "";
+}
+
+function buildBloodTestRecord_(lineUserId, data, timestamp) {
+  var record = {
+    "timestamp": timestamp || new Date(),
+    "line_user_id": lineUserId,
+    "test_date": normalizeLabDate(data.test_date || data.testDate || ""),
+    "source": String(data.source || "manual").substring(0, 30),
+    "fasting_hours": labCellValue_(data.fasting_hours || data.fastingHours),
+    "notes": String(data.notes || "").substring(0, 500)
+  };
+  BLOOD_TEST_LAB_KEYS.forEach(function(key) {
+    record[key] = labCellValue_(key === "uric_acid" ? (data.uric_acid || data.uricAcid) : data[key]);
+  });
+  return record;
+}
+
+function getBloodTestSheet_() {
   updateDatabaseSchema();
   var ss = getSpreadsheet();
   var sheet = ss.getSheetByName("BloodTests");
-  if (!sheet) initializeDatabase();
-  sheet = ss.getSheetByName("BloodTests");
-
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  var dataRow = new Array(headers.length).fill("");
-  
-  var record = {
-    "timestamp": new Date(),
-    "line_user_id": lineUserId,
-    "sugar": parseFloat(data.sugar || 0),
-    "cholesterol": parseFloat(data.cholesterol || 0),
-    "triglycerides": parseFloat(data.triglycerides || 0),
-    "hdl": parseFloat(data.hdl || 0),
-    "ldl": parseFloat(data.ldl || 0),
-    "uric_acid": parseFloat(data.uric_acid || data.uricAcid || 0),
-    "bun": parseFloat(data.bun || 0),
-    "creatinine": parseFloat(data.creatinine || 0),
-    "test_date": data.test_date || data.testDate || "",
-    "source": data.source || "manual",
-    "fasting_hours": parseFloat(data.fasting_hours || data.fastingHours || 0),
-    "hba1c": parseFloat(data.hba1c || 0),
-    "egfr": parseFloat(data.egfr || 0),
-    "potassium": parseFloat(data.potassium || 0),
-    "phosphorus": parseFloat(data.phosphorus || 0),
-    "ast": parseFloat(data.ast || 0),
-    "alt": parseFloat(data.alt || 0),
-    "hemoglobin": parseFloat(data.hemoglobin || 0),
-    "wbc": parseFloat(data.wbc || 0),
-    "platelets": parseFloat(data.platelets || 0),
-    "notes": String(data.notes || "").substring(0, 500)
-  };
-  
-  for (var i = 0; i < headers.length; i++) {
-    var h = headers[i];
-    if (record.hasOwnProperty(h)) {
-      dataRow[i] = record[h];
-    }
+  if (!sheet) {
+    initializeDatabase();
+    sheet = ss.getSheetByName("BloodTests");
   }
-  
+  return sheet;
+}
+
+function writeBloodTestRow_(lineUserId, data) {
+  var sheet = getBloodTestSheet_();
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var record = buildBloodTestRecord_(lineUserId, data);
+  var dataRow = headers.map(function(h) { return record.hasOwnProperty(h) ? record[h] : ""; });
   sheet.appendRow(dataRow);
   delete _sheetDataCache["BloodTests"];
   return true;
 }
 
 /**
- * Gets the latest blood test results for a user
+ * Overwrites one of the user's own BloodTests rows (keeps the original timestamp).
+ */
+function updateBloodTest(lineUserId, rowIndex, data) {
+  lineUserId = sanitizeUserId(lineUserId);
+  rowIndex = parseInt(rowIndex, 10);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    var sheet = getBloodTestSheet_();
+    if (!(rowIndex > 1) || rowIndex > sheet.getLastRow()) throw new Error("ไม่พบรายการผลเลือดที่ต้องการแก้ไข");
+    var lastCol = sheet.getLastColumn();
+    var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var current = sheet.getRange(rowIndex, 1, 1, lastCol).getValues()[0];
+    var ownerIdx = headers.indexOf("line_user_id");
+    if (sanitizeUserId(current[ownerIdx]) !== lineUserId) {
+      throw new Error("Unauthorized update request: row does not belong to the user.");
+    }
+    var tsIdx = headers.indexOf("timestamp");
+    var record = buildBloodTestRecord_(lineUserId, data || {}, tsIdx >= 0 ? current[tsIdx] : null);
+    var row = headers.map(function(h, i) { return record.hasOwnProperty(h) ? record[h] : current[i]; });
+    sheet.getRange(rowIndex, 1, 1, lastCol).setValues([row]);
+    delete _sheetDataCache["BloodTests"];
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteBloodTest(lineUserId, rowIndex) {
+  return deleteLogEntry("BloodTests", rowIndex, lineUserId);
+}
+
+/** Sheets turns "2026-11-02" into a Date; always hand back a YYYY-MM-DD string. */
+function formatLabDateCell_(value) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, "GMT+7", "yyyy-MM-dd");
+  }
+  return normalizeLabDate(value);
+}
+
+/**
+ * Converts a BloodTests row to the client shape (camelCase kept for older callers).
+ * Unmeasured labs come back as 0 in the flat fields and null in `values`.
+ */
+function toBloodTestResult_(row) {
+  var testDate = formatLabDateCell_(row.test_date);
+  var logged = parseSafeDate(row.timestamp) || new Date();
+  var when = testDate ? new Date(testDate + "T00:00:00+07:00") : logged;
+  var values = {};
+  BLOOD_TEST_LAB_KEYS.forEach(function(key) {
+    var num = parseFloat(row[key]);
+    values[key] = isFinite(num) && num > 0 ? num : null;
+  });
+  return {
+    id: row._rowIndex || null,
+    sugar: values.sugar || 0,
+    cholesterol: values.cholesterol || 0,
+    triglycerides: values.triglycerides || 0,
+    hdl: values.hdl || 0,
+    ldl: values.ldl || 0,
+    uricAcid: values.uric_acid || 0,
+    bun: values.bun || 0,
+    creatinine: values.creatinine || 0,
+    testDate: testDate,
+    source: row.source || "manual",
+    fastingHours: parseFloat(row.fasting_hours) || 0,
+    hba1c: values.hba1c || 0,
+    egfr: values.egfr || 0,
+    potassium: values.potassium || 0,
+    phosphorus: values.phosphorus || 0,
+    ast: values.ast || 0,
+    alt: values.alt || 0,
+    hemoglobin: values.hemoglobin || 0,
+    wbc: values.wbc || 0,
+    platelets: values.platelets || 0,
+    notes: row.notes ? String(row.notes) : "",
+    values: values,
+    sortTime: when.getTime(),
+    date: Utilities.formatDate(when, "GMT+7", "dd MMM yyyy"),
+    shortDate: Utilities.formatDate(when, "GMT+7", "dd MMM yy")
+  };
+}
+
+/**
+ * All of a user's blood tests, oldest first, ordered by the date printed on the
+ * report (falls back to when it was logged). Rows with no lab values are skipped.
+ */
+function getBloodTestHistory(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var rows = getSheetDataAsJson("BloodTests");
+  var list = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (sanitizeUserId(rows[i].line_user_id) !== lineUserId) continue;
+    var result = toBloodTestResult_(rows[i]);
+    var hasValue = BLOOD_TEST_LAB_KEYS.some(function(k) { return result.values[k] !== null; });
+    if (hasValue) list.push(result);
+  }
+  list.sort(function(a, b) { return a.sortTime - b.sortTime || (a.id || 0) - (b.id || 0); });
+  return list;
+}
+
+/**
+ * Gets the most recent blood test (by report date) for a user, or null.
  */
 function getLatestBloodTest(lineUserId) {
-  var logs = getSheetDataAsJson("BloodTests");
-  var latestLog = null;
-  var latestTime = 0;
-  
-  for (var i = 0; i < logs.length; i++) {
-    if (logs[i].line_user_id === lineUserId) {
-      var logTime = new Date(logs[i].timestamp).getTime();
-      if (logTime > latestTime) {
-        latestTime = logTime;
-        latestLog = logs[i];
-      }
-    }
-  }
-  
-  if (latestLog) {
-    return {
-      sugar: latestLog.sugar || 0,
-      cholesterol: latestLog.cholesterol || 0,
-      triglycerides: latestLog.triglycerides || 0,
-      hdl: latestLog.hdl || 0,
-      ldl: latestLog.ldl || 0,
-      uricAcid: latestLog.uric_acid || 0,
-      bun: latestLog.bun || 0,
-      creatinine: latestLog.creatinine || 0,
-      testDate: latestLog.test_date || "",
-      source: latestLog.source || "manual",
-      fastingHours: latestLog.fasting_hours || 0,
-      hba1c: latestLog.hba1c || 0,
-      egfr: latestLog.egfr || 0,
-      potassium: latestLog.potassium || 0,
-      phosphorus: latestLog.phosphorus || 0,
-      ast: latestLog.ast || 0,
-      alt: latestLog.alt || 0,
-      hemoglobin: latestLog.hemoglobin || 0,
-      wbc: latestLog.wbc || 0,
-      platelets: latestLog.platelets || 0,
-      notes: latestLog.notes || "",
-      date: Utilities.formatDate(parseSafeDate(latestLog.timestamp) || new Date(), "GMT+7", "dd MMM yyyy")
-    };
-  }
-  return null;
+  var history = getBloodTestHistory(lineUserId);
+  return history.length ? history[history.length - 1] : null;
 }
 
 /**

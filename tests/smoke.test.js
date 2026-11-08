@@ -5,8 +5,19 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 
+// Apps Script shares one global scope across files; Db.js/Code.js rely on these helpers.
+const SHARED_LIBS = ["HealthRules.js", "BloodPressure.js"];
+
 function load(file, context) {
   vm.createContext(context);
+  if (SHARED_LIBS.indexOf(file) < 0) {
+    SHARED_LIBS.forEach(lib => {
+      if (typeof context.__loadedLibs === "undefined") context.__loadedLibs = {};
+      if (context.__loadedLibs[lib]) return;
+      vm.runInContext(fs.readFileSync(path.join(root, lib), "utf8"), context, { filename: lib });
+      context.__loadedLibs[lib] = true;
+    });
+  }
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
   return context;
 }
@@ -593,6 +604,113 @@ function testBloodPressureFlexSchema() {
   assert.equal(ctx.getLiffPageUrl("U1", "health"), "https://liff.line.me/LIFF_123?userId=U1&page=health");
 }
 
+function testLabUnitConversion() {
+  const ctx = loadBpContext();
+  const c = (k, v, u) => JSON.parse(JSON.stringify(ctx.convertLabUnit(k, v, u)));
+  assert.deepEqual(c("sugar", 5.6), { value: 101, converted: true, fromUnit: "mmol/L" });
+  assert.deepEqual(c("sugar", 98), { value: 98, converted: false, fromUnit: "" });
+  assert.equal(c("sugar", 98, "mmol/L").value, 1766, "explicit unit wins over magnitude");
+  assert.equal(c("sugar", 5.6, "mg/dL").converted, false, "explicit conventional unit is kept");
+  assert.equal(c("ldl", 3.4).value, 131);
+  assert.equal(c("triglycerides", 1.7).value, 151);
+  assert.equal(c("creatinine", 84).value, 0.95);
+  assert.equal(c("creatinine", 84, "umol/L").value, 0.95);
+  assert.equal(c("uric_acid", 420).value, 7.1);
+  assert.equal(c("hemoglobin", 140).value, 14);
+  assert.equal(c("hba1c", 48).value, 6.5);
+  assert.equal(c("platelets", 250000).value, 250);
+  assert.equal(c("egfr", 88).converted, false, "no conversion defined");
+
+  const range = k => JSON.parse(JSON.stringify(ctx.getLabNormalRange(k, { gender: "female" })));
+  assert.deepEqual(range("ldl"), { min: null, max: 130 });
+  assert.deepEqual(range("hdl"), { min: 50, max: null });
+  assert.deepEqual(range("potassium"), { min: 3.5, max: 5.1 });
+}
+
+function testOcrConvertsSiUnits() {
+  const { context } = createControllerContext({});
+  context.sanitizeUserId = id => String(id || "");
+  context.parseFoodImage = () => ({
+    image_type: "blood_test", sugar: 5.4, creatinine: 88, ldl: 140, units: { ldl: "mg/dL" }, test_date: "2026-11-02"
+  });
+  const r = context.analyzeBloodTestImage("U1", "QUJD", "image/jpeg");
+  assert.equal(r.ok, true);
+  assert.equal(r.data.sugar, 97);
+  assert.equal(r.data.creatinine, 1);
+  assert.equal(r.data.ldl, 140);
+  assert.deepEqual([...r.conversions.map(c => c.key)], ["sugar", "creatinine"]);
+}
+
+function createBloodTestSheet(headers, rows) {
+  const data = [headers.slice()].concat(rows.map(r => r.slice()));
+  return {
+    data,
+    getLastColumn: () => headers.length,
+    getLastRow: () => data.length,
+    getDataRange: () => ({ getValues: () => data.map(r => r.slice()) }),
+    getRange: (row, col, numRows, numCols) => ({
+      getValues: () => data.slice(row - 1, row - 1 + numRows).map(r => r.slice(col - 1, col - 1 + numCols)),
+      getValue: () => data[row - 1][col - 1],
+      setValues: values => { data[row - 1] = values[0].slice(); }
+    }),
+    appendRow: row => data.push(row.slice()),
+    deleteRow: row => data.splice(row - 1, 1)
+  };
+}
+
+function testBloodTestHistoryEditAndBlankCells() {
+  const ctx = loadBpContext({
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    Utilities: {
+      formatDate: (d, tz, fmt) => {
+        const t = new Date(d.getTime() + 7 * 3600000);
+        const y = t.getUTCFullYear(), m = String(t.getUTCMonth() + 1).padStart(2, "0"), day = String(t.getUTCDate()).padStart(2, "0");
+        return fmt === "yyyy-MM-dd" ? `${y}-${m}-${day}` : `${day}/${m}/${y}`;
+      }
+    }
+  });
+  load("Db.js", ctx);
+  const headers = ["timestamp", "line_user_id", "sugar", "ldl", "hdl", "test_date", "source", "fasting_hours", "notes"];
+  const sheet = createBloodTestSheet(headers, [
+    // Logged later but the report date is older (Sheets returns a Date for the date cell)
+    [new Date("2026-11-05T03:00:00Z"), "U1", 120, 160, 0, new Date("2026-03-01T00:00:00+07:00"), "manual", "", ""],
+    [new Date("2026-11-01T03:00:00Z"), "U1", 98, 0, 52, "2026-10-20", "manual", "", ""],
+    [new Date("2026-11-02T03:00:00Z"), "U2", 140, 190, 30, "2026-10-25", "manual", "", ""],
+    [new Date("2026-11-03T03:00:00Z"), "U1", 0, 0, 0, "", "manual", "", "empty row"]
+  ]);
+  ctx.getSpreadsheet = () => ({ getSheetByName: () => sheet });
+  ctx.updateDatabaseSchema = () => {};
+
+  const history = ctx.getBloodTestHistory("U1");
+  assert.equal(history.length, 2, "other users and rows without lab values are excluded");
+  assert.equal(history[0].testDate, "2026-03-01", "Date cells come back as YYYY-MM-DD strings");
+  assert.equal(history[1].testDate, "2026-10-20");
+  assert.equal(ctx.getLatestBloodTest("U1").sugar, 98, "latest = newest report date, not newest log time");
+  assert.equal(history[1].values.ldl, null, "0 in the sheet means not measured");
+  assert.equal(history[1].values.hdl, 52);
+
+  // New rows keep unmeasured labs blank instead of 0
+  ctx.logBloodTest("U1", { sugar: "101", ldl: "", hdl: 0, test_date: "05/11/2569" });
+  const appended = sheet.data[sheet.data.length - 1];
+  assert.equal(appended[headers.indexOf("sugar")], 101);
+  assert.equal(appended[headers.indexOf("ldl")], "");
+  assert.equal(appended[headers.indexOf("hdl")], "");
+  assert.equal(appended[headers.indexOf("test_date")], "2026-11-05");
+
+  // Update keeps the original timestamp and enforces ownership
+  const originalTs = sheet.data[2][0];
+  ctx.updateBloodTest("U1", 3, { sugar: 95, hdl: 55, test_date: "2026-10-20", notes: "แก้ไข" });
+  assert.equal(sheet.data[2][headers.indexOf("sugar")], 95);
+  assert.equal(sheet.data[2][headers.indexOf("ldl")], "");
+  assert.equal(sheet.data[2][headers.indexOf("notes")], "แก้ไข");
+  assert.equal(sheet.data[2][0], originalTs);
+  assert.throws(() => ctx.updateBloodTest("U1", 4, { sugar: 90 }), /Unauthorized/);
+  assert.throws(() => ctx.updateBloodTest("U1", 99, { sugar: 90 }));
+
+  assert.equal(ctx.deleteBloodTest("U1", 3), true);
+  assert.throws(() => ctx.deleteBloodTest("U1", 3), /Unauthorized/, "row 3 now belongs to U2");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -612,6 +730,9 @@ testValidateAndSummarizeBloodPressure();
 testLogBloodPressureWritesRowUnderLock();
 testBloodPressureTextAndPostbackRouting();
 testBloodPressureFlexSchema();
-console.log("Smoke tests passed (19/19)");
+testLabUnitConversion();
+testOcrConvertsSiUnits();
+testBloodTestHistoryEditAndBlankCells();
+console.log("Smoke tests passed (22/22)");
 
 

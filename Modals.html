@@ -182,17 +182,20 @@
   <div class="modal-overlay" id="confirm-blood-test-modal">
     <div class="modal-content modal-content--narrow">
       <div class="modal-header">
-        <h2>🩸 ยืนยันผลตรวจเลือดของคุณ</h2>
+        <h2 id="bt-modal-title">🩸 บันทึกผลตรวจเลือด</h2>
         <button class="close-modal-btn" onclick="toggleConfirmBloodTestModal(false)">&times;</button>
       </div>
       
       <form id="confirm-blood-test-form" onsubmit="saveBloodTestConfirmation(event)">
         <div id="bt-ocr-banner" class="ocr-banner is-hidden">
           <img id="bt-photo-preview" class="ocr-banner__photo" alt="รูปใบผลเลือดที่อัปโหลด" onclick="this.classList.toggle('is-zoomed')">
+          <div>
           <p class="text-11 leading-snug">
             <strong>AI อ่านได้ <span id="bt-ocr-count">0</span> ค่า</strong> (ช่องที่มีกรอบสีเหลือง)
             กรุณาเทียบตัวเลขกับรูปทีละช่องก่อนบันทึก แตะรูปเพื่อขยาย
           </p>
+          <ul id="bt-ocr-conversions" class="ocr-conversions is-hidden" aria-label="ค่าที่แปลงหน่วยให้อัตโนมัติ"></ul>
+          </div>
         </div>
         <p id="bt-modal-intro" class="text-muted text-11 mb-3 leading-snug">
           เราตรวจพบค่าเคมีแพทย์หลักจากใบผลตรวจเลือดของคุณ โปรดทบทวนตัวเลขและแก้ไขจุดที่สแกนผิดพลาดก่อนกดยืนยันบันทึกข้อมูลเข้าระบบ
@@ -312,6 +315,39 @@
         
         <button type="submit" class="submit-btn">💾 ยืนยันบันทึกผลแล็บ</button>
       </form>
+    </div>
+  </div>
+
+  <!-- LAB TREND MODAL (tap a lab value on the health page) -->
+  <div class="modal-overlay" id="lab-trend-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2 id="lab-trend-title">แนวโน้มผลเลือด</h2>
+        <button type="button" class="close-modal-btn" onclick="toggleLabTrendModal(false)" aria-label="ปิด">&times;</button>
+      </div>
+      <p id="lab-trend-desc" class="text-muted text-sm mb-3"></p>
+      <div id="lab-trend-latest" class="lab-trend-latest"></div>
+      <div class="chart-container chart-container--sm">
+        <canvas id="labTrendChart" role="img" aria-label="กราฟแนวโน้มผลเลือด"></canvas>
+      </div>
+      <p id="lab-trend-range" class="text-muted text-xs mt-1"></p>
+      <div id="lab-trend-list" class="log-list log-list--compact mt-3"></div>
+    </div>
+  </div>
+
+  <!-- DOCTOR SUMMARY MODAL -->
+  <div class="modal-overlay" id="doctor-summary-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2>📋 สรุปสุขภาพสำหรับแพทย์</h2>
+        <button type="button" class="close-modal-btn" onclick="toggleDoctorSummary(false)" aria-label="ปิด">&times;</button>
+      </div>
+      <div id="doctor-summary-body" class="doctor-summary"></div>
+      <div class="grid-2 gap-2 mt-3">
+        <button type="button" class="btn btn--outline" onclick="copyDoctorSummary()">📄 คัดลอกข้อความ</button>
+        <button type="button" class="btn btn--primary" onclick="shareDoctorSummary()">📤 แชร์</button>
+      </div>
+      <p class="text-muted text-xs mt-1">แคปหน้าจอนี้ไปให้แพทย์ดูได้เลย หรือกดคัดลอก/แชร์เป็นข้อความ</p>
     </div>
   </div>
 

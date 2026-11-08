@@ -183,6 +183,53 @@ var HEALTH_RULES = {
   ]}
 };
 
+/** Display groups for the lab report, in order. */
+var LAB_GROUPS = [
+  { key: "sugar", th: "น้ำตาล" },
+  { key: "lipids", th: "ไขมันในเลือด" },
+  { key: "kidney", th: "การทำงานของไต" },
+  { key: "liver", th: "การทำงานของตับ" },
+  { key: "uric", th: "กรดยูริก" },
+  { key: "cbc", th: "ความสมบูรณ์ของเม็ดเลือด" }
+];
+
+/** One-line plain-Thai explanations shown in the lab trend view. */
+var LAB_DESCRIPTIONS = {
+  sugar: "ระดับน้ำตาลหลังงดอาหาร 8 ชั่วโมง ใช้คัดกรองเบาหวาน",
+  hba1c: "น้ำตาลเฉลี่ยย้อนหลังประมาณ 3 เดือน ใช้ติดตามการคุมเบาหวาน",
+  cholesterol: "ไขมันรวมในเลือด ถ้าสูงเพิ่มความเสี่ยงโรคหัวใจและหลอดเลือด",
+  triglycerides: "ไขมันที่ขึ้นตามแป้ง น้ำตาล และแอลกอฮอล์ที่กิน",
+  ldl: "ไขมันเลว สะสมในผนังหลอดเลือด ยิ่งต่ำยิ่งดี",
+  hdl: "ไขมันดี ช่วยขนไขมันออกจากหลอดเลือด ยิ่งสูงยิ่งดี",
+  bun: "ของเสียจากการย่อยโปรตีน สะท้อนการทำงานของไตและภาวะขาดน้ำ",
+  creatinine: "ของเสียจากกล้ามเนื้อที่ไตกรองออก ถ้าสูงอาจบอกว่าไตทำงานลดลง",
+  egfr: "อัตราการกรองของไต ยิ่งสูงยิ่งดี ต่ำกว่า 60 ควรติดตามกับแพทย์",
+  potassium: "เกลือแร่ที่ควบคุมจังหวะการเต้นของหัวใจ ผู้ป่วยโรคไตต้องระวังทั้งสูงและต่ำ",
+  phosphorus: "เกลือแร่ที่มักสูงในผู้ป่วยโรคไต พบมากในอาหารแปรรูปและเครื่องดื่มบางชนิด",
+  ast: "เอนไซม์ตับและกล้ามเนื้อ สูงได้จากตับอักเสบ ไขมันพอกตับ หรือออกกำลังหนัก",
+  alt: "เอนไซม์ที่จำเพาะกับตับมากกว่า AST ใช้ติดตามไขมันพอกตับและตับอักเสบ",
+  uric_acid: "ถ้าสูงเสี่ยงโรคเกาต์และนิ่วในไต สัมพันธ์กับเครื่องในสัตว์ ยอดผัก และแอลกอฮอล์",
+  hemoglobin: "สารนำออกซิเจนในเม็ดเลือดแดง ถ้าต่ำคือภาวะโลหิตจาง",
+  wbc: "เม็ดเลือดขาว สูงได้เวลาติดเชื้อ ต่ำอาจทำให้ภูมิคุ้มกันลดลง",
+  platelets: "เกล็ดเลือดช่วยให้เลือดแข็งตัว ถ้าต่ำมากเลือดออกง่าย"
+};
+
+/**
+ * Normal ("ok") range for a lab, for chart shading: {min, max} (either may be null).
+ */
+function getLabNormalRange(key, context) {
+  var rule = HEALTH_RULES[key];
+  if (!rule) return null;
+  var gender = context && context.gender ? String(context.gender).toLowerCase() : "";
+  var bands = (gender && rule[gender]) || rule.bands;
+  var lower = 0;
+  for (var i = 0; i < bands.length; i++) {
+    if (bands[i].level === "ok") return { min: lower || null, max: bands[i].lt === undefined ? null : bands[i].lt };
+    if (bands[i].lt !== undefined) lower = bands[i].lt;
+  }
+  return null;
+}
+
 /**
  * Blood pressure categories (Thai Hypertension Society 2019, office/clinic BP).
  * A reading takes the worse category of its systolic and diastolic values.
@@ -282,6 +329,64 @@ function worseHealthLevel(a, b) {
 }
 
 /**
+ * SI -> conventional unit conversions for labs that Thai reports sometimes print
+ * in SI units. `detect` flags an unlabelled value that is only plausible in SI.
+ */
+var LAB_UNIT_CONVERSIONS = {
+  sugar:         { si: "mmol/L", convert: function(v) { return Math.round(v * 18.016); }, detect: function(v) { return v < 35; } },
+  cholesterol:   { si: "mmol/L", convert: function(v) { return Math.round(v * 38.67); }, detect: function(v) { return v < 20; } },
+  ldl:           { si: "mmol/L", convert: function(v) { return Math.round(v * 38.67); }, detect: function(v) { return v < 15; } },
+  hdl:           { si: "mmol/L", convert: function(v) { return Math.round(v * 38.67); }, detect: function(v) { return v < 5; } },
+  triglycerides: { si: "mmol/L", convert: function(v) { return Math.round(v * 88.57); }, detect: function(v) { return v < 15; } },
+  creatinine:    { si: "µmol/L", convert: function(v) { return Math.round(v / 88.4 * 100) / 100; }, detect: function(v) { return v > 20; } },
+  uric_acid:     { si: "µmol/L", convert: function(v) { return Math.round(v / 59.48 * 10) / 10; }, detect: function(v) { return v > 25; } },
+  hemoglobin:    { si: "g/L", convert: function(v) { return Math.round(v / 10 * 10) / 10; }, detect: function(v) { return v > 30; } },
+  hba1c:         { si: "mmol/mol", convert: function(v) { return Math.round((0.0915 * v + 2.15) * 10) / 10; }, detect: function(v) { return v > 20; } },
+  wbc:           { si: "cells/µL", convert: function(v) { return Math.round(v / 1000 * 100) / 100; }, detect: function(v) { return v > 500; } },
+  platelets:     { si: "cells/µL", convert: function(v) { return Math.round(v / 1000); }, detect: function(v) { return v > 2000; } }
+};
+
+/**
+ * Converts a lab value to the unit used by HEALTH_RULES when it is (or looks) SI.
+ * @param {string} key HEALTH_RULES key
+ * @param {number} value numeric value as read
+ * @param {string=} unit unit text printed on the report, if known
+ * @return {{value: number, converted: boolean, fromUnit: string}}
+ */
+function convertLabUnit(key, value, unit) {
+  var conv = LAB_UNIT_CONVERSIONS[key];
+  var num = parseFloat(value);
+  var out = { value: num, converted: false, fromUnit: "" };
+  if (!conv || !isFinite(num) || num <= 0) return out;
+  var u = String(unit || "").toLowerCase().replace(/s+/g, "").replace("umol", "µmol");
+  var conventional = HEALTH_RULES[key] ? HEALTH_RULES[key].unit.toLowerCase().replace(/s+/g, "") : "";
+  var isSi = u ? (u === conv.si.toLowerCase() || (conv.si === "mmol/L" && u === "mmol/l") || (u.indexOf("mmol/mol") >= 0 && key === "hba1c")) : conv.detect(num);
+  if (u && conventional && u === conventional) isSi = false;
+  if (!isSi) return out;
+  return { value: conv.convert(num), converted: true, fromUnit: conv.si };
+}
+
+/**
+ * Normalises a lab report date to YYYY-MM-DD (Thai Buddhist Era years -> CE).
+ * Accepts YYYY-MM-DD or DD/MM/YYYY; returns "" when unrecognised.
+ */
+function normalizeLabDate(value) {
+  var s = String(value || "").trim();
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/) || null;
+  var y, mo, d;
+  if (m) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+  } else {
+    m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    if (!m) return "";
+    d = +m[1]; mo = +m[2]; y = +m[3];
+  }
+  if (y > 2400) y -= 543;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2200) return "";
+  return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+}
+
+/**
  * Serialises the rules and classify functions for the LIFF page so the client
  * uses exactly the same logic as the server. Injected via a scriptlet in Dashboard.html.
  */
@@ -294,6 +399,9 @@ function getClientHealthRulesScript() {
     classifyValue.toString(),
     classifyBloodPressure.toString(),
     worseHealthLevel.toString(),
+    "var LAB_GROUPS = " + JSON.stringify(LAB_GROUPS) + ";",
+    "var LAB_DESCRIPTIONS = " + JSON.stringify(LAB_DESCRIPTIONS) + ";",
+    getLabNormalRange.toString(),
     // From BloodPressure.js (same global scope in Apps Script)
     summarizeBloodPressure.toString(),
     inferBloodPressurePeriod.toString(),

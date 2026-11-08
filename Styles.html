@@ -1172,6 +1172,104 @@
     }
     .bp-live-level { min-height: 24px; margin: -6px 0 10px; text-align: center; }
 
+    /* ---- Lab report (blood tests) ---- */
+    .btn--ghost { background: var(--surface-soft); color: var(--color-teal-dark); border: 1px solid var(--border-subtle); }
+    .btn--outline {
+      background: #FFFFFF;
+      color: var(--color-teal-dark);
+      border: 1.5px solid rgba(15, 118, 110, 0.35);
+      padding: 10px 14px;
+      font-size: 13px;
+      min-height: 44px;
+    }
+    .btn.btn--primary:not(.btn--sm) { padding: 10px 14px; font-size: 13px; min-height: 44px; }
+    .btn--block { display: flex; width: 100%; }
+    .icon-btn {
+      border: none;
+      background: var(--surface-soft);
+      border-radius: 10px;
+      width: 36px;
+      height: 36px;
+      font-size: 15px;
+      cursor: pointer;
+      flex: none;
+    }
+    .section-subtitle { font-size: 13px; font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2); }
+    .text-warn { color: var(--level-high); font-weight: 600; }
+    .lab-summary {
+      padding: 10px 12px;
+      margin-bottom: var(--space-3);
+      border-radius: var(--radius-md);
+      background: var(--surface-soft);
+      border: 1px solid var(--border-subtle);
+    }
+    .lab-summary__date { font-size: 12px; color: var(--text-secondary); }
+    .lab-summary__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .lab-group { margin-bottom: var(--space-3); }
+    .lab-group__title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--text-secondary);
+      margin: 0 0 4px 2px;
+    }
+    .lab-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "name spark" "value chip";
+      align-items: center;
+      gap: 2px 8px;
+      width: 100%;
+      padding: 10px 12px;
+      margin-bottom: 6px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      background: #FFFFFF;
+      font-family: inherit;
+      color: var(--text-primary);
+      text-align: left;
+      cursor: pointer;
+    }
+    .lab-row:active { background: var(--surface-soft); }
+    .lab-row__name { grid-area: name; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+    .lab-row .spark { grid-area: spark; justify-self: end; }
+    .lab-row__value { grid-area: value; font-size: 12px; color: var(--text-secondary); }
+    .lab-row__value strong {
+      font-family: 'Outfit', sans-serif;
+      font-size: 18px;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+    .lab-row__trend { margin-left: 6px; font-size: 11px; color: var(--text-secondary); }
+    .lab-row .chip { grid-area: chip; justify-self: end; }
+    .spark polyline { stroke: var(--level-none); }
+    .spark--ok polyline { stroke: var(--level-ok); }
+    .spark--warn polyline { stroke: #D97706; }
+    .spark--high polyline { stroke: var(--level-high); }
+    .spark--danger polyline { stroke: var(--level-danger); }
+    .lab-history-item { display: flex; align-items: center; gap: 8px; }
+    .lab-trend-latest { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-2); }
+    .lab-trend-latest__value { font-size: 32px; }
+    .ocr-conversions {
+      margin: 6px 0 0;
+      padding-left: 16px;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .doctor-summary__section { margin-bottom: var(--space-3); }
+    .doctor-summary__section h4 {
+      font-size: 13px;
+      font-weight: 700;
+      padding-bottom: 4px;
+      margin-bottom: 4px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .doctor-summary__section ul { list-style: none; padding: 0; margin: 0; }
+    .doctor-summary__section li { font-size: 12px; line-height: 1.6; padding: 1px 0; }
+    .doctor-summary__section li.is-warn { color: var(--level-warn); font-weight: 600; }
+    .doctor-summary__section li.is-high { color: var(--level-high); font-weight: 600; }
+    .doctor-summary__section li.is-danger { color: var(--level-danger); font-weight: 700; }
+
     /* ---- Blood test photo upload + AI review ---- */
     .upload-cta {
       display: flex;

@@ -212,6 +212,7 @@
               { weight: 72.5, date: "08 Jun" }
             ],
             bloodPressure: buildMockBloodPressure(),
+            bloodTestHistory: buildMockLabHistory(),
             calorieHistory: [
               { date: "07 Jun", consumed: 1600, burned: 200, net: 1400 },
               { date: "08 Jun", consumed: 1750, burned: 300, net: 1450 },
@@ -222,6 +223,7 @@
               { date: "13 Jun", consumed: 1420, burned: 250, net: 1170 }
             ]
           };
+          mockData.bloodTest = mockData.bloodTestHistory[mockData.bloodTestHistory.length - 1];
           renderDashboard(mockData);
           fetchRoutines(userId);
           checkUrlActions();
@@ -735,44 +737,349 @@
         return;
       }
       var ctx = { gender: u.gender };
-      var measured = 0, abnormal = 0;
+      var measured = 0, watch = 0, abnormal = 0;
       BLOOD_SUMMARY_KEYS.forEach(function(key) {
         var raw = key === "uric_acid" ? (bt.uricAcid || bt.uric_acid) : bt[key];
         var r = classifyValue(key, raw, ctx);
         if (r.level === "none") return;
         measured++;
-        if (r.level !== "ok") abnormal++;
+        if (r.level === "warn") watch++;
+        else if (r.level !== "ok") abnormal++;
       });
-      setText("home-tile-blood", measured === 0 ? "-" : abnormal === 0 ? "ปกติทั้งหมด" : abnormal + " ค่าผิดปกติ");
+      setText("home-tile-blood", measured === 0 ? "-"
+        : abnormal ? "ผิดปกติ " + abnormal + " ค่า"
+        : watch ? "เฝ้าระวัง " + watch + " ค่า"
+        : "ปกติทั้งหมด");
       setText("home-tile-blood-hint", "ตรวจ " + measured + " ค่า · " + (bt.date || "-"));
     }
 
+    /* ===================== LAB REPORT (blood tests) ===================== */
+    var labTrendChartInstance = null;
+    var LEVEL_TH = { ok: "ปกติ", warn: "เฝ้าระวัง", high: "สูง/ผิดปกติ", danger: "ควรพบแพทย์" };
+
+    function labValueOf(result, key) {
+      if (!result) return null;
+      if (result.values && result.values[key] !== undefined) return result.values[key];
+      var raw = key === "uric_acid" ? (result.uricAcid || result.uric_acid) : result[key];
+      var num = parseFloat(raw);
+      return isFinite(num) && num > 0 ? num : null;
+    }
+
+    function userLabContext() {
+      return { gender: globalData && globalData.user ? globalData.user.gender : "" };
+    }
+
+    function getLabHistory() {
+      var h = (globalData && globalData.bloodTestHistory) || [];
+      if (!h.length && globalData && globalData.bloodTest) h = [globalData.bloodTest];
+      return h;
+    }
+
+    // Values of one lab over time (oldest first), skipping reports where it was not measured.
+    function labSeries(key) {
+      return getLabHistory()
+        .map(function(r) { return { value: labValueOf(r, key), date: r.shortDate || r.date || "", result: r }; })
+        .filter(function(p) { return p.value !== null; });
+    }
+
+    function sparklineSvg(values, level) {
+      if (values.length < 2) return "";
+      var w = 56, h = 18, pad = 2;
+      var min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+      var span = max - min || 1;
+      var pts = values.map(function(v, i) {
+        var x = pad + (i * (w - 2 * pad)) / (values.length - 1);
+        var y = h - pad - ((v - min) * (h - 2 * pad)) / span;
+        return x.toFixed(1) + "," + y.toFixed(1);
+      });
+      return '<svg class="spark spark--' + level + '" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + " " + h + '" aria-hidden="true">' +
+        '<polyline fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="' + pts.join(" ") + '"/></svg>';
+    }
+
     function renderBloodSummary(bloodTest) {
-      var summaryEl = document.getElementById("settings-blood-summary");
-      if (!summaryEl) return;
+      var groupsEl = document.getElementById("settings-blood-summary");
+      var summaryEl = document.getElementById("lab-summary");
+      var doctorBtn = document.getElementById("doctor-summary-btn");
+      if (!groupsEl) return;
 
       if (!bloodTest) {
-        summaryEl.innerHTML = '<div class="empty-message span-all">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>';
+        groupsEl.innerHTML = '<div class="empty-message">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ<br>' +
+          '<span class="text-11">ถ่ายรูปใบผลเลือด หรือกด "กรอกเอง" เพื่อเริ่มติดตาม</span></div>';
+        if (summaryEl) summaryEl.style.display = "none";
+        if (doctorBtn) doctorBtn.style.display = globalData && globalData.bloodPressure && globalData.bloodPressure.latest ? "flex" : "none";
+        renderLabHistory();
         return;
       }
 
-      var userCtx = { gender: globalData && globalData.user ? globalData.user.gender : "" };
+      var ctx = userLabContext();
+      var counts = { ok: 0, warn: 0, high: 0, danger: 0 };
       var html = "";
-      BLOOD_SUMMARY_KEYS.forEach(function(key) {
-        var raw = key === "uric_acid" ? (bloodTest.uricAcid || bloodTest.uric_acid) : bloodTest[key];
-        var r = classifyValue(key, raw, userCtx);
-        var valueText = r.value === null ? "-" : r.value;
-        html += '<div class="blood-card blood-card--' + r.level + '">' +
-          '<span>' + escapeHtml(r.th) + '</span>' +
-          '<strong>' + escapeHtml(valueText) + ' <small>' + escapeHtml(r.unit) + '</small></strong>' +
-          (r.level === "none" ? "" : '<em class="blood-card__status">' + escapeHtml(r.label) + '</em>') +
-          '</div>';
+      LAB_GROUPS.forEach(function(group) {
+        var rows = "";
+        BLOOD_SUMMARY_KEYS.forEach(function(key) {
+          if (HEALTH_RULES[key].group !== group.key) return;
+          var r = classifyValue(key, labValueOf(bloodTest, key), ctx);
+          if (r.level === "none") return;
+          counts[r.level]++;
+          var series = labSeries(key);
+          var trend = "";
+          if (series.length >= 2) {
+            var prev = series[series.length - 2].value;
+            var diff = Math.round((r.value - prev) * 100) / 100;
+            trend = '<span class="lab-row__trend">' + (diff > 0 ? "↑" : diff < 0 ? "↓" : "→") + " " + Math.abs(diff) + "</span>";
+          }
+          rows += '<button type="button" class="lab-row" onclick="openLabTrend(\'' + key + '\')">' +
+            '<span class="lab-row__name">' + escapeHtml(r.th) + "</span>" +
+            sparklineSvg(series.map(function(p) { return p.value; }), r.level) +
+            '<span class="lab-row__value"><strong>' + escapeHtml(r.value) + "</strong> <small>" + escapeHtml(r.unit) + "</small>" + trend + "</span>" +
+            '<span class="chip chip--' + r.level + '">' + escapeHtml(r.label) + "</span>" +
+            "</button>";
+        });
+        if (rows) html += '<section class="lab-group"><h4 class="lab-group__title">' + escapeHtml(group.th) + "</h4>" + rows + "</section>";
       });
+      groupsEl.innerHTML = html || '<div class="empty-message">ผลตรวจล่าสุดไม่มีค่าที่ระบบติดตาม</div>';
 
-      html += '<div class="span-all text-muted text-xs text-right mt-1">อัปเดตล่าสุดเมื่อ: ' +
-        escapeHtml(bloodTest.date || "-") + '</div>';
+      if (summaryEl) {
+        var chips = ["ok", "warn", "high", "danger"].filter(function(l) { return counts[l] > 0; }).map(function(l) {
+          return '<span class="chip chip--' + l + '">' + LEVEL_TH[l] + " " + counts[l] + "</span>";
+        }).join("");
+        summaryEl.innerHTML = '<div class="lab-summary__date">ตรวจเมื่อ <strong>' + escapeHtml(bloodTest.date || "-") + "</strong>" +
+          (bloodTest.fastingHours ? " · งดอาหาร " + escapeHtml(bloodTest.fastingHours) + " ชม." : "") + "</div>" +
+          '<div class="lab-summary__chips">' + chips + "</div>";
+        summaryEl.style.display = "block";
+      }
+      if (doctorBtn) doctorBtn.style.display = "flex";
+      renderLabHistory();
+    }
 
-      summaryEl.innerHTML = html;
+    function renderLabHistory() {
+      var wrap = document.getElementById("lab-history-wrap");
+      var list = document.getElementById("lab-history");
+      if (!wrap || !list) return;
+      var history = getLabHistory().slice().reverse();
+      if (!history.length) {
+        wrap.style.display = "none";
+        return;
+      }
+      var ctx = userLabContext();
+      list.innerHTML = history.map(function(r) {
+        var measured = 0, abnormal = 0;
+        BLOOD_SUMMARY_KEYS.forEach(function(key) {
+          var c = classifyValue(key, labValueOf(r, key), ctx);
+          if (c.level === "none") return;
+          measured++;
+          if (c.level !== "ok") abnormal++;
+        });
+        var canEdit = !!r.id;
+        return '<div class="log-item lab-history-item">' +
+          '<div class="bp-log__main"><strong>' + escapeHtml(r.date || "-") + "</strong>" +
+          '<span class="text-muted text-11">ตรวจ ' + measured + " ค่า · " +
+          (abnormal ? '<span class="text-warn">ผิดปกติ ' + abnormal + "</span>" : "ปกติทั้งหมด") + "</span></div>" +
+          (canEdit
+            ? '<button type="button" class="icon-btn" aria-label="แก้ไขผลตรวจ" onclick="openManualBloodTestEdit(' + Number(r.id) + ')">✏️</button>' +
+              '<button type="button" class="delete-btn" aria-label="ลบผลตรวจ" onclick="deleteBloodTestEntry(' + Number(r.id) + ')">🗑️</button>'
+            : "") +
+          "</div>";
+      }).join("");
+      wrap.style.display = "block";
+    }
+
+    function toggleLabTrendModal(show) {
+      document.getElementById("lab-trend-modal").classList.toggle("active", show);
+    }
+
+    function openLabTrend(key) {
+      var rule = HEALTH_RULES[key];
+      if (!rule) return;
+      var ctx = userLabContext();
+      var series = labSeries(key);
+      var latest = series.length ? classifyValue(key, series[series.length - 1].value, ctx) : null;
+      document.getElementById("lab-trend-title").textContent = rule.th;
+      document.getElementById("lab-trend-desc").textContent = LAB_DESCRIPTIONS[key] || "";
+      document.getElementById("lab-trend-latest").innerHTML = latest
+        ? '<span class="bp-latest__value lab-trend-latest__value">' + escapeHtml(latest.value) + '</span> <span class="bp-latest__unit">' + escapeHtml(rule.unit) + "</span> " +
+          '<span class="chip chip--' + latest.level + '">' + escapeHtml(latest.label) + "</span>"
+        : "";
+
+      var range = getLabNormalRange(key, ctx);
+      var rangeText = "";
+      if (range) {
+        if (range.min && range.max) rangeText = "ช่วงปกติ " + range.min + " – น้อยกว่า " + range.max + " " + rule.unit;
+        else if (range.max) rangeText = "ช่วงปกติ น้อยกว่า " + range.max + " " + rule.unit;
+        else if (range.min) rangeText = "ช่วงปกติ ตั้งแต่ " + range.min + " " + rule.unit + " ขึ้นไป";
+      }
+      document.getElementById("lab-trend-range").textContent = rangeText + (rangeText ? " (แถบสีเขียวในกราฟ)" : "");
+
+      document.getElementById("lab-trend-list").innerHTML = series.slice().reverse().map(function(p) {
+        var c = classifyValue(key, p.value, ctx);
+        return '<div class="log-item bp-log"><span class="bp-dot bp-dot--' + c.level + '" aria-hidden="true"></span>' +
+          '<div class="bp-log__main"><strong>' + escapeHtml(p.value) + " <small class=\"text-muted\">" + escapeHtml(rule.unit) + "</small></strong>" +
+          '<span class="text-muted text-11">' + escapeHtml(p.result.date || p.date) + " · " + escapeHtml(c.label) + "</span></div></div>";
+      }).join("");
+
+      toggleLabTrendModal(true);
+      setTimeout(function() { renderLabTrendChart(key, series, range); }, 60);
+    }
+
+    function renderLabTrendChart(key, series, range) {
+      if (typeof Chart === "undefined") return;
+      var canvas = document.getElementById("labTrendChart");
+      if (labTrendChartInstance) labTrendChartInstance.destroy();
+      var values = series.map(function(p) { return p.value; });
+      var labels = series.map(function(p) { return p.date; });
+      var datasets = [];
+      if (range && (range.min || range.max)) {
+        var maxVal = Math.max.apply(null, values.concat([range.max || 0, range.min || 0]));
+        var lower = range.min || 0;
+        var upper = range.max || Math.ceil(maxVal * 1.2);
+        datasets.push({ label: "ล่าง", data: labels.map(function() { return lower; }), borderWidth: 0, pointRadius: 0, fill: false });
+        datasets.push({ label: "ช่วงปกติ", data: labels.map(function() { return upper; }), borderWidth: 0, pointRadius: 0, fill: "-1", backgroundColor: "rgba(16, 185, 129, 0.14)" });
+      }
+      datasets.push({
+        label: HEALTH_RULES[key].th, data: values, borderColor: "#0F766E", backgroundColor: "#0F766E",
+        borderWidth: 2.5, pointRadius: 4, tension: 0.25, fill: false
+      });
+      labTrendChartInstance = new Chart(canvas.getContext("2d"), {
+        type: "line",
+        data: { labels: labels, datasets: datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { filter: function(item) { return item.datasetIndex === datasets.length - 1; } } },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: "#94A3B8", font: { size: 10 } } },
+            y: { grid: { color: "rgba(0,0,0,0.04)" }, ticks: { color: "#94A3B8", font: { size: 10 } } }
+          }
+        }
+      });
+    }
+
+    function deleteBloodTestEntry(id) {
+      if (!confirm("ลบผลตรวจเลือดครั้งนี้? ลบแล้วกู้คืนไม่ได้")) return;
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        showLoadingOverlay("กำลังลบผลตรวจ...");
+        google.script.run
+          .withSuccessHandler(function(summary) {
+            renderDashboard(summary);
+            showPage("health", { scroll: false });
+            hideLoadingOverlay();
+          })
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            alert("ลบไม่สำเร็จ: " + (err && err.message ? err.message : err));
+          })
+          .deleteUserBloodTest(currentUserId, id);
+      } else {
+        globalData.bloodTestHistory = getLabHistory().filter(function(r) { return r.id !== id; });
+        globalData.bloodTest = globalData.bloodTestHistory[globalData.bloodTestHistory.length - 1] || null;
+        renderBloodSummary(globalData.bloodTest);
+        renderHomeTiles(globalData);
+      }
+    }
+
+    /* ---------- Doctor summary ---------- */
+    function toggleDoctorSummary(show) {
+      document.getElementById("doctor-summary-modal").classList.toggle("active", show);
+    }
+
+    // Builds the summary as structured lines so the same content renders as HTML and as plain text.
+    function buildDoctorSummaryLines() {
+      var d = globalData || {};
+      var u = d.user || {};
+      var ctx = userLabContext();
+      var sections = [];
+
+      var profile = [];
+      if (u.age) profile.push("อายุ " + u.age + " ปี");
+      if (u.gender) profile.push(u.gender === "female" ? "หญิง" : "ชาย");
+      if (u.height) profile.push("สูง " + u.height + " ซม.");
+      if (u.currentWeight) {
+        var w = "น้ำหนัก " + Number(u.currentWeight).toFixed(1) + " กก.";
+        if (u.height) w += " (BMI " + (u.currentWeight / Math.pow(u.height / 100, 2)).toFixed(1) + ")";
+        profile.push(w);
+      }
+      sections.push({ title: "ข้อมูลทั่วไป", lines: [profile.join(" · ") || "-", u.healthConditions ? "โรคประจำตัว: " + u.healthConditions : "โรคประจำตัว: ไม่ได้ระบุ"] });
+
+      var bp = d.bloodPressure;
+      if (bp && bp.latest) {
+        var bpLines = ["ล่าสุด " + bp.latest.systolic + "/" + bp.latest.diastolic + " mmHg" + (bp.latest.pulse ? " ชีพจร " + bp.latest.pulse : "") + " (" + (bp.latest.timeLabel || "") + ") – " + bp.latest.label];
+        if (bp.avg7) bpLines.push("เฉลี่ย 7 วัน " + bp.avg7.systolic + "/" + bp.avg7.diastolic + " จาก " + bp.avg7.count + " ครั้ง");
+        if (bp.morningAvg7) bpLines.push("เฉลี่ยช่วงเช้า " + bp.morningAvg7.systolic + "/" + bp.morningAvg7.diastolic + " (" + bp.morningAvg7.count + " ครั้ง)");
+        if (bp.eveningAvg7) bpLines.push("เฉลี่ยช่วงเย็น " + bp.eveningAvg7.systolic + "/" + bp.eveningAvg7.diastolic + " (" + bp.eveningAvg7.count + " ครั้ง)");
+        sections.push({ title: "ความดันโลหิต (วัดเองที่บ้าน)", lines: bpLines });
+      }
+
+      var bt = d.bloodTest;
+      if (bt) {
+        var labLines = [];
+        BLOOD_SUMMARY_KEYS.forEach(function(key) {
+          var r = classifyValue(key, labValueOf(bt, key), ctx);
+          if (r.level === "none") return;
+          var series = labSeries(key);
+          var prev = series.length >= 2 ? " (ครั้งก่อน " + series[series.length - 2].value + ")" : "";
+          labLines.push({ text: r.th + ": " + r.value + " " + r.unit + prev + (r.level !== "ok" ? " – " + r.label : ""), level: r.level });
+        });
+        sections.push({ title: "ผลเลือดล่าสุด " + (bt.date || ""), lines: labLines });
+      }
+      return sections;
+    }
+
+    function openDoctorSummary() {
+      var sections = buildDoctorSummaryLines();
+      var today = new Date().toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric" });
+      var html = '<p class="text-muted text-11 mb-2">สร้างเมื่อ ' + escapeHtml(today) + "</p>";
+      sections.forEach(function(sec) {
+        html += '<div class="doctor-summary__section"><h4>' + escapeHtml(sec.title) + "</h4><ul>";
+        sec.lines.forEach(function(line) {
+          var text = typeof line === "string" ? line : line.text;
+          var level = typeof line === "string" ? "" : line.level;
+          html += "<li" + (level && level !== "ok" ? ' class="is-' + level + '"' : "") + ">" + escapeHtml(text) + "</li>";
+        });
+        html += "</ul></div>";
+      });
+      html += '<p class="text-muted text-xs">ข้อมูลบันทึกเองจากแอป เกณฑ์อ้างอิงทั่วไปสำหรับผู้ใหญ่</p>';
+      document.getElementById("doctor-summary-body").innerHTML = html;
+      toggleDoctorSummary(true);
+    }
+
+    function doctorSummaryText() {
+      return buildDoctorSummaryLines().map(function(sec) {
+        return "■ " + sec.title + "\n" + sec.lines.map(function(l) { return "- " + (typeof l === "string" ? l : l.text); }).join("\n");
+      }).join("\n\n");
+    }
+
+    function copyDoctorSummary() {
+      var text = doctorSummaryText();
+      var done = function() { alert("คัดลอกสรุปแล้ว วางในแชตหรือโน้ตได้เลย"); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function() { fallbackCopy(text); done(); });
+      } else {
+        fallbackCopy(text);
+        done();
+      }
+    }
+
+    function fallbackCopy(text) {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    function shareDoctorSummary() {
+      var text = doctorSummaryText();
+      if (typeof liff !== "undefined" && liff.isApiAvailable && liff.isApiAvailable("shareTargetPicker")) {
+        liff.shareTargetPicker([{ type: "text", text: text.substring(0, 4900) }]).catch(function() { copyDoctorSummary(); });
+      } else if (navigator.share) {
+        navigator.share({ title: "สรุปสุขภาพ", text: text }).catch(function() {});
+      } else {
+        copyDoctorSummary();
+      }
     }
 
     // 4. Render Meals and Exercises Lists
@@ -2057,6 +2364,7 @@
     var BT_MANUAL_INTRO = "กรอกหรือแก้ไขค่าจากใบผลตรวจเลือด ช่องที่ไม่ได้ตรวจให้เว้นว่างไว้";
     var BT_OCR_INTRO = "ค่าด้านล่างอ่านโดย AI อาจผิดพลาดได้ โดยเฉพาะจุดทศนิยมและหน่วย ช่องที่ไม่ได้ตรวจให้เว้นว่างไว้";
     var bloodTestSource = "manual";
+    var editingBloodTestId = null; // BloodTests row being edited, or null for a new report
 
     // Fills the review form. values uses snake_case keys; aiFields marks AI-read inputs.
     function fillBloodTestForm(values, aiFields) {
@@ -2073,8 +2381,18 @@
       document.getElementById("bt-notes").value = values.notes || "";
     }
 
-    function setBloodTestReviewMode(photoDataUrl, aiFieldCount) {
+    function setBloodTestReviewMode(photoDataUrl, aiFieldCount, conversions, editingResult) {
       var banner = document.getElementById("bt-ocr-banner");
+      var convEl = document.getElementById("bt-ocr-conversions");
+      convEl.innerHTML = (conversions || []).map(function(c) {
+        return "<li>แปลงหน่วย " + escapeHtml(HEALTH_RULES[c.key] ? HEALTH_RULES[c.key].th : c.key) + ": " + escapeHtml(c.original) + " " + escapeHtml(c.fromUnit) +
+          " → " + escapeHtml(c.value) + " " + escapeHtml(c.unit) + "</li>";
+      }).join("");
+      convEl.style.display = conversions && conversions.length ? "block" : "none";
+      editingBloodTestId = editingResult && editingResult.id ? editingResult.id : null;
+      document.getElementById("bt-modal-title").textContent = editingBloodTestId
+        ? "✏️ แก้ไขผลตรวจ " + (editingResult.date || "")
+        : photoDataUrl ? "🩸 ตรวจทานค่าที่ AI อ่านได้" : "🩸 บันทึกผลตรวจเลือด";
       var preview = document.getElementById("bt-photo-preview");
       var isOcr = !!photoDataUrl;
       banner.style.display = isOcr ? "flex" : "none";
@@ -2086,22 +2404,41 @@
         preview.removeAttribute("src");
       }
       document.getElementById("bt-modal-intro").textContent = isOcr ? BT_OCR_INTRO : BT_MANUAL_INTRO;
-      bloodTestSource = isOcr ? "dashboard_ocr" : "manual";
+      bloodTestSource = isOcr ? "dashboard_ocr" : (editingResult && editingResult.source) || "manual";
       var content = document.querySelector("#confirm-blood-test-modal .modal-content");
       if (content) content.scrollTop = 0;
     }
 
-    function openManualBloodTestEdit() {
-      var bt = globalData.bloodTest || {};
-      fillBloodTestForm({
+    function bloodTestToFormValues(bt) {
+      bt = bt || {};
+      return {
         sugar: bt.sugar, cholesterol: bt.cholesterol, triglycerides: bt.triglycerides,
         hdl: bt.hdl, ldl: bt.ldl, uric_acid: bt.uricAcid || bt.uric_acid, bun: bt.bun,
         creatinine: bt.creatinine, fasting_hours: bt.fastingHours, hba1c: bt.hba1c,
         egfr: bt.egfr, potassium: bt.potassium, phosphorus: bt.phosphorus, ast: bt.ast,
         alt: bt.alt, hemoglobin: bt.hemoglobin, wbc: bt.wbc, platelets: bt.platelets,
         test_date: bt.testDate, notes: bt.notes
-      }, []);
-      setBloodTestReviewMode(null, 0);
+      };
+    }
+
+    // Edit an earlier report (id = BloodTests row); without an id edits the latest one.
+    function openManualBloodTestEdit(id) {
+      var history = getLabHistory();
+      var target = id ? history.filter(function(r) { return r.id === id; })[0] : globalData.bloodTest;
+      if (!target) {
+        openNewBloodTestEntry();
+        return;
+      }
+      fillBloodTestForm(bloodTestToFormValues(target), []);
+      setBloodTestReviewMode(null, 0, [], target);
+      toggleConfirmBloodTestModal(true);
+    }
+
+    function openNewBloodTestEntry() {
+      var now = new Date();
+      var pad = function(n) { return (n < 10 ? "0" : "") + n; };
+      fillBloodTestForm({ test_date: now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) }, []);
+      setBloodTestReviewMode(null, 0, [], null);
       toggleConfirmBloodTestModal(true);
     }
 
@@ -2151,7 +2488,7 @@
             return;
           }
           fillBloodTestForm(res.data, res.filledFields);
-          setBloodTestReviewMode(dataUrl, res.filledFields.length);
+          setBloodTestReviewMode(dataUrl, res.filledFields.length, res.conversions || [], null);
           toggleConfirmBloodTestModal(true);
         };
 
@@ -2169,8 +2506,9 @@
           setTimeout(function() {
             onResult({
               ok: true,
-              data: { sugar: 104, cholesterol: 212, hdl: 47, ldl: 138, triglycerides: 160, test_date: "2026-11-02", notes: "" },
-              filledFields: ["sugar", "cholesterol", "hdl", "ldl", "triglycerides"]
+              data: { sugar: 104, cholesterol: 212, hdl: 47, ldl: 138, triglycerides: 160, creatinine: 0.95, test_date: "2026-11-02", notes: "" },
+              filledFields: ["sugar", "cholesterol", "hdl", "ldl", "triglycerides", "creatinine"],
+              conversions: [{ key: "creatinine", original: 84, fromUnit: "µmol/L", value: 0.95, unit: "mg/dL" }]
             });
           }, 1200);
         }
@@ -2192,36 +2530,73 @@
         data[pair[1]] = parseFloat(document.getElementById(pair[0]).value) || 0;
       });
 
+      var hasLab = BLOOD_SUMMARY_KEYS.some(function(k) { return data[k] > 0; });
+      if (!hasLab) {
+        alert("กรุณากรอกค่าผลเลือดอย่างน้อย 1 ค่า");
+        return;
+      }
+      var editingId = editingBloodTestId;
+
       toggleConfirmBloodTestModal(false);
       showLoadingOverlay("กำลังบันทึกผลตรวจเลือด...");
 
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        var runner = google.script.run
           .withSuccessHandler(function(summary) {
             renderDashboard(summary);
+            showPage("health", { scroll: false });
             hideLoadingOverlay();
-            alert("บันทึกผลตรวจเลือดเรียบร้อยแล้ว!");
           })
           .withFailureHandler(function(err) {
             console.error(err);
             hideLoadingOverlay();
-            alert("บันทึกล้มเหลว: " + err.message);
-          })
-          .saveUserBloodTest(currentUserId, data);
+            alert("บันทึกล้มเหลว: " + (err && err.message ? err.message : err));
+          });
+        if (editingId) runner.updateUserBloodTest(currentUserId, editingId, data);
+        else runner.saveUserBloodTest(currentUserId, data);
       } else {
-        // Mocking in mockup mode
+        // Mock Mode
         setTimeout(function() {
-          var dateLabel = new Date().toLocaleDateString("th-TH", {day: '2-digit', month:'short', year:'numeric'});
-          var bt = { date: dateLabel, testDate: data.test_date, notes: data.notes };
-          BT_FORM_FIELDS.forEach(function(pair) { bt[pair[1]] = data[pair[1]]; });
-          bt.uricAcid = data.uric_acid;
-          bt.fastingHours = data.fasting_hours;
-          globalData.bloodTest = bt;
+          var history = getLabHistory().filter(function(r) { return r.id !== editingId; });
+          history.push(makeMockLabResult(editingId || Date.now(), data));
+          history.sort(function(a, b) { return a.sortTime - b.sortTime; });
+          globalData.bloodTestHistory = history;
+          globalData.bloodTest = history[history.length - 1];
           renderDashboard(globalData);
+          showPage("health", { scroll: false });
           hideLoadingOverlay();
-          alert("บันทึกผลตรวจเลือดเรียบร้อยแล้ว! (โหมดจำลอง)");
-        }, 1000);
+        }, 600);
       }
+    }
+
+    // Mock Mode: shape a form submission like the server's toBloodTestResult_()
+    function makeMockLabResult(id, data) {
+      var when = data.test_date ? new Date(data.test_date + "T00:00:00") : new Date();
+      var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var pad = function(n) { return (n < 10 ? "0" : "") + n; };
+      var values = {};
+      BLOOD_SUMMARY_KEYS.forEach(function(k) { values[k] = data[k] > 0 ? data[k] : null; });
+      var r = {
+        id: id, values: values, testDate: data.test_date || "", notes: data.notes || "",
+        fastingHours: data.fasting_hours || 0, source: data.source || "manual", sortTime: when.getTime(),
+        date: pad(when.getDate()) + " " + months[when.getMonth()] + " " + when.getFullYear(),
+        shortDate: pad(when.getDate()) + " " + months[when.getMonth()] + " " + String(when.getFullYear()).slice(2)
+      };
+      BLOOD_SUMMARY_KEYS.forEach(function(k) { r[k] = values[k] || 0; });
+      r.uricAcid = values.uric_acid || 0;
+      return r;
+    }
+
+    function buildMockLabHistory() {
+      var reports = [
+        ["2026-02-10", { sugar: 112, hba1c: 6.1, cholesterol: 238, triglycerides: 210, hdl: 41, ldl: 162, uric_acid: 7.9, creatinine: 1.05, egfr: 84, ast: 38, alt: 61 }],
+        ["2026-06-15", { sugar: 106, hba1c: 5.9, cholesterol: 221, triglycerides: 175, hdl: 44, ldl: 146, uric_acid: 7.4, creatinine: 1.02, egfr: 86, ast: 31, alt: 48 }],
+        ["2026-11-02", { sugar: 98, hba1c: 5.7, cholesterol: 204, triglycerides: 148, hdl: 47, ldl: 131, uric_acid: 6.9, bun: 14, creatinine: 0.98, egfr: 88, potassium: 4.3, ast: 27, alt: 39, hemoglobin: 14.6, wbc: 6.8, platelets: 265 }]
+      ];
+      return reports.map(function(item, i) {
+        var d = Object.assign({ test_date: item[0], fasting_hours: 10 }, item[1]);
+        return makeMockLabResult(300 + i, d);
+      });
     }
 
     function checkUrlActions() {

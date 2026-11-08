@@ -969,6 +969,18 @@ function saveUserBloodTest(lineUserId, data) {
   return getDailySummary(lineUserId);
 }
 
+/** Client API: edits one of the user's earlier blood test results. */
+function updateUserBloodTest(lineUserId, rowIndex, data) {
+  updateBloodTest(lineUserId, rowIndex, data);
+  return getDailySummary(lineUserId);
+}
+
+/** Client API: deletes one of the user's blood test results. */
+function deleteUserBloodTest(lineUserId, rowIndex) {
+  deleteBloodTest(lineUserId, rowIndex);
+  return getDailySummary(lineUserId);
+}
+
 /**
  * Saves a blood pressure reading from LINE (text/photo) and replies with the result card.
  */
@@ -1065,7 +1077,7 @@ function analyzeBloodTestImage(lineUserId, base64Image, mimeType) {
   if (normalized.filledFields.length === 0) {
     return { ok: false, reason: "AI ไม่พบค่าผลเลือดในรูปนี้ ลองถ่ายให้ชัดขึ้นหรือกรอกเอง" };
   }
-  return { ok: true, data: normalized.data, filledFields: normalized.filledFields };
+  return { ok: true, data: normalized.data, filledFields: normalized.filledFields, conversions: normalized.conversions };
 }
 
 /**
@@ -1075,32 +1087,22 @@ function analyzeBloodTestImage(lineUserId, base64Image, mimeType) {
 function normalizeBloodTestOcr(result) {
   var data = {};
   var filled = [];
+  var conversions = [];
+  var units = result && typeof result.units === "object" && result.units ? result.units : {};
   BLOOD_TEST_OCR_FIELDS.forEach(function(key) {
     var num = parseFloat(result[key]);
     if (isFinite(num) && num > 0) {
-      data[key] = num;
+      var c = convertLabUnit(key, num, units[key]);
+      data[key] = c.value;
       filled.push(key);
+      if (c.converted) {
+        conversions.push({ key: key, original: num, fromUnit: c.fromUnit, value: c.value, unit: HEALTH_RULES[key].unit });
+      }
     }
   });
   data.test_date = normalizeLabDate(result.test_date);
   data.notes = result.notes ? String(result.notes).substring(0, 500) : "";
-  return { data: data, filledFields: filled };
-}
-
-function normalizeLabDate(value) {
-  var s = String(value || "").trim();
-  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/) || null;
-  var y, mo, d;
-  if (m) {
-    y = +m[1]; mo = +m[2]; d = +m[3];
-  } else {
-    m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
-    if (!m) return "";
-    d = +m[1]; mo = +m[2]; y = +m[3];
-  }
-  if (y > 2400) y -= 543;
-  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2200) return "";
-  return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+  return { data: data, filledFields: filled, conversions: conversions };
 }
 
 /**

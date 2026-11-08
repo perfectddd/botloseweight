@@ -33,8 +33,8 @@
     <!-- BLOOD TESTS -->
     <div class="glass-card">
       <div class="card-head">
-        <h3 class="card-title">🩸 ผลตรวจเลือดล่าสุด</h3>
-        <button type="button" class="btn btn--sm btn--primary" onclick="openManualBloodTestEdit()">✏️ แก้ไขผลเลือด</button>
+        <h3 class="card-title">🩸 ผลตรวจเลือด</h3>
+        <button type="button" class="btn btn--sm btn--ghost" onclick="openNewBloodTestEntry()">✏️ กรอกเอง</button>
       </div>
       <label class="upload-cta" for="bt-photo-input">
         <span class="upload-cta__icon" aria-hidden="true">📷</span>
@@ -44,9 +44,23 @@
         </span>
       </label>
       <input type="file" id="bt-photo-input" class="visually-hidden" accept="image/jpeg,image/png,image/webp,image/*" onchange="onBloodTestPhotoSelected(this)">
-      <div id="settings-blood-summary" class="blood-grid">
-        <div class="empty-message span-all">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>
+
+      <!-- Summary of the latest report: date + counts per status -->
+      <div id="lab-summary" class="lab-summary is-hidden"></div>
+
+      <!-- Latest values grouped by category (rendered by renderLabReport) -->
+      <div id="settings-blood-summary" class="lab-groups">
+        <div class="empty-message">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>
       </div>
+
+      <button type="button" id="doctor-summary-btn" class="btn btn--block btn--outline mt-3 is-hidden" onclick="openDoctorSummary()">📋 สรุปให้หมอ</button>
+
+      <!-- Earlier reports -->
+      <div id="lab-history-wrap" class="is-hidden">
+        <h4 class="section-subtitle mt-3">ประวัติการตรวจ</h4>
+        <div id="lab-history" class="log-list log-list--compact"></div>
+      </div>
+
       <p class="text-muted text-xs mt-3">
         เกณฑ์อ้างอิงทั่วไปสำหรับผู้ใหญ่ ใช้ประกอบการดูแลตัวเอง ไม่ใช่การวินิจฉัย
         หากต่างจากช่วงอ้างอิงในใบแล็บ ให้ยึดตามใบแล็บ

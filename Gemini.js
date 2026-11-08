@@ -200,6 +200,7 @@ function parseFoodImage(base64Image, mimeType) {
                           "  \"phosphorus\": number (mg/dL or lab unit shown),\n" +
                           "  \"ast\": number (U/L), \"alt\": number (U/L),\n" +
                           "  \"hemoglobin\": number (g/dL), \"wbc\": number, \"platelets\": number,\n" +
+                          "  \"units\": object mapping each extracted key to the unit printed on the report, e.g. {\"sugar\": \"mmol/L\", \"creatinine\": \"umol/L\"}. Copy numbers exactly as printed; do NOT convert units yourself.\n" +
                           "  // If \"unsupported\":\n" +
                           "  \"reason\": string (brief explanation in Thai)\n" +
                           "}\n" +
@@ -422,19 +423,24 @@ function callGeminiChat(userMessage, chatHistory, summaryContext) {
   
   var bloodContext = "ยังไม่มีผลตรวจเลือดในระบบ";
   if (bloodTest) {
-    bloodContext = "ตรวจเลือดล่าสุดวันที่ " + bloodTest.date + ": " +
-                   "น้ำตาลในเลือด (FBS) " + bloodTest.sugar + " mg/dL, " +
-                   "คอเลสเตอรอลรวม " + bloodTest.cholesterol + " mg/dL, " +
-                   "ไตรกลีเซอไรด์ " + bloodTest.triglycerides + " mg/dL, " +
-                   "HDL " + bloodTest.hdl + " mg/dL, " +
-                   "LDL " + bloodTest.ldl + " mg/dL, " +
-                   "กรดยูริก " + (bloodTest.uricAcid || bloodTest.uric_acid || 0) + " mg/dL, " +
-                   "BUN " + bloodTest.bun + " mg/dL, " +
-                   "Creatinine " + bloodTest.creatinine + " mg/dL";
-    bloodContext += ", HbA1c " + (bloodTest.hba1c || 0) + "%, eGFR " + (bloodTest.egfr || 0) +
-                    ", Potassium " + (bloodTest.potassium || 0) + ", Phosphorus " + (bloodTest.phosphorus || 0);
+    // Only measured labs, each with its Thai-guideline status (unmeasured labs are omitted, not "0")
+    var labParts = [];
+    var labValues = bloodTest.values || {};
+    Object.keys(HEALTH_RULES).forEach(function(key) {
+      var raw = labValues[key] !== undefined ? labValues[key] : (key === "uric_acid" ? bloodTest.uricAcid : bloodTest[key]);
+      var r = classifyValue(key, raw, { gender: userProfile.gender });
+      if (r.level !== "none") labParts.push(r.th + " " + r.value + " " + r.unit + " (" + r.label + ")");
+    });
+    if (labParts.length) bloodContext = "ตรวจเลือดล่าสุดวันที่ " + bloodTest.date + ": " + labParts.join(", ");
   }
-  
+
+  var bpContext = "ยังไม่มีข้อมูลความดันโลหิต";
+  var bp = summaryContext.bloodPressure;
+  if (bp && bp.latest) {
+    bpContext = "ความดันล่าสุด " + bp.latest.systolic + "/" + bp.latest.diastolic + " mmHg (" + bp.latest.label + ")";
+    if (bp.avg7) bpContext += ", เฉลี่ย 7 วัน " + bp.avg7.systolic + "/" + bp.avg7.diastolic + " จาก " + bp.avg7.count + " ครั้ง";
+  }
+
   var systemInstruction = "You are a professional and friendly Thai personal coach, nutritionist, and health consultant. You have access to the user's real-time daily metrics:\n" +
                           "Name: " + userProfile.displayName + "\n" +
                           "Gender: " + genderTh + ", Age: " + userProfile.age + " years, Height: " + userProfile.height + " cm, Current Weight: " + userProfile.currentWeight + " kg, Target Weight: " + userProfile.targetWeight + " kg\n" +
@@ -444,6 +450,7 @@ function callGeminiChat(userMessage, chatHistory, summaryContext) {
                           "Macros Today: Protein: " + nutrition.macros.protein + "g, Carbs: " + nutrition.macros.carbs + "g, Fat: " + nutrition.macros.fat + "g\n" +
                           "Micros Today: Sugar: " + nutrition.micros.sugar + "g, Sodium: " + nutrition.micros.sodium + "mg, Cholesterol: " + nutrition.micros.cholesterol + "mg, Phosphorus: " + (nutrition.micros.phosphorus || 0) + "mg, Potassium: " + (nutrition.micros.potassium || 0) + "mg\n" +
                           "Health conditions: " + (userProfile.healthConditions || "none") + "\n" +
+                          "Blood Pressure: " + bpContext + "\n" +
                           "Blood Test Results: " + bloodContext + "\n" +
                           "Nutrition limits: " + JSON.stringify(summaryContext.nutrition.targets || {}) + "\n\n" +
                           "Instructions:\n" +
