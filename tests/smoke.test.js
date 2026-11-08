@@ -1705,6 +1705,58 @@ function testAppointmentReminderSetting() {
   assert.equal(saved.appointment_reminder, undefined, "unchanged when the setting is not sent");
 }
 
+function testAppsScriptFilesLoadInAnyOrder() {
+  // Apps Script runs every .js file in one global scope and the load order is not under our
+  // control (clasp pushes alphabetically unless filePushOrder is set). Top-level code in one
+  // file must therefore never depend on another file, or the whole project fails to start.
+  const files = fs.readdirSync(root).filter(f => f.endsWith(".js"));
+  assert.ok(files.length >= 10, "expected the project's .js files");
+  const gasGlobals = () => ({
+    console,
+    Logger: { log() {} },
+    SpreadsheetApp: {}, PropertiesService: {}, CacheService: {}, LockService: {}, Utilities: {},
+    UrlFetchApp: {}, ScriptApp: {}, HtmlService: {}, ContentService: {}
+  });
+  [files.slice().sort(), files.slice().sort().reverse(), files.slice().sort(() => 0.5 - Math.random())].forEach((order, i) => {
+    const context = vm.createContext(gasGlobals());
+    order.forEach(file => {
+      try {
+        vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
+      } catch (err) {
+        assert.fail("loading " + file + " (order " + i + ": " + order.join(", ") + ") threw at top level: " + err.message);
+      }
+    });
+    // A function from each late file must be callable from the others (single shared scope)
+    ["doGet", "doPost", "sendWeeklySummaries", "sendAppointmentReminders", "importHealthData", "logAppointment", "estimateExerciseCalories", "classifyValue"].forEach(name => {
+      assert.equal(typeof context[name], "function", name + " must be defined after loading all files");
+    });
+  });
+}
+
+function testClaspPushesEveryRuntimeFileAndNothingElse() {
+  const ignore = fs.readFileSync(path.join(root, ".claspignore"), "utf8").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  function ignored(rel) {
+    return ignore.some(pattern => {
+      const re = new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*") + "$");
+      return re.test(rel);
+    });
+  }
+  const runtime = fs.readdirSync(root).filter(f => /\.(js|html)$/.test(f));
+  runtime.forEach(f => assert.equal(ignored(f), false, f + " must be pushed to Apps Script"));
+  // (clasp never uploads .md files, so docs/ is safe either way)
+  ["tests/smoke.test.js", "tools/render-preview.js", "tools/serve-preview.js", ".claude/launch.json", "README.md", "preview.html"].forEach(f =>
+    assert.equal(ignored(f), true, f + " must stay out of Apps Script"));
+
+  // Every include("X") in the Dashboard template resolves to a pushed .html file
+  const dashboard = fs.readFileSync(path.join(root, "Dashboard.html"), "utf8");
+  [...dashboard.matchAll(/include\("([A-Za-z0-9_]+)"\)/g)].forEach(m =>
+    assert.ok(fs.existsSync(path.join(root, m[1] + ".html")), "missing partial " + m[1] + ".html"));
+
+  // Server functions injected into the page exist
+  ["getClientHealthRulesScript", "getClientExerciseScript", "getClientAppointmentScript"].forEach(fn =>
+    assert.ok(dashboard.includes(fn + "()"), "Dashboard.html must inject " + fn));
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -1752,6 +1804,8 @@ testWeeklySummaryIncludesAppointments();
 testBuildAppointmentReminders();
 testSendAppointmentReminders();
 testAppointmentReminderSetting();
-console.log("Smoke tests passed (47/47)");
+testAppsScriptFilesLoadInAnyOrder();
+testClaspPushesEveryRuntimeFileAndNothingElse();
+console.log("Smoke tests passed (49/49)");
 
 

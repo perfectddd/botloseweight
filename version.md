@@ -1,3 +1,29 @@
+# Version 57 (ร่าง ยังไม่ได้ deploy)
+
+สถานะ: พัฒนาเสร็จบน branch `phase0-foundation` ยังไม่ได้ `clasp push` ให้กรอก Apps Script Version และ Deployment ID ด้านล่างหลัง deploy จริง
+
+Apps Script Version: _(รอ deploy)_
+
+## สิ่งที่เพิ่ม
+
+- แยก Dashboard เป็นหลายไฟล์ มีเมนู 5 หน้า (หน้าหลัก อาหาร สุขภาพ ออกกำลัง โปรไฟล์) และลิงก์ `?page=`
+- ฟอนต์ไทย โหมดมืดตามมือถือ ปุ่มบันทึกด่วน skeleton ตอนโหลด
+- ความดันโลหิต: พิมพ์ในแชต ส่งรูปเครื่องวัด หรือกรอกในแดชบอร์ด เกณฑ์ไทย กราฟ ค่าเฉลี่ย 7 วัน และลดเป้าโซเดียมเมื่อค่าเฉลี่ยสูง
+- ผลเลือด: เก็บค่าที่ไม่ได้ตรวจเป็นช่องว่าง ประวัติ กราฟแนวโน้ม แก้ไข/ลบย้อนหลัง อัปโหลดรูปในแดชบอร์ด แปลงหน่วย SI สรุปให้หมอ
+- ออกกำลังกาย: คำนวณแคลอรีด้วย MET พิมพ์ในแชตได้ เป้า 150 นาที/สัปดาห์ streak กราฟ และสถิติส่วนตัว
+- ตารางนัดหมอ: กรอกเอง ถ่ายรูป หรือพิมพ์ในแชต พร้อมเตือนก่อนวันนัด
+- สรุปรายสัปดาห์ทางแชต และนำเข้าข้อมูลจาก Health Connect (Android) ผ่าน endpoint `health_import`
+- แก้บั๊ก: ยืนยันผลเลือดในแชตเคยบันทึกทุกค่าเป็น 0 และตัวคูณแคลอรีออกกำลังกายไม่ตรงกัน (5 กับ 6 kcal/นาที)
+
+## ที่ต้องทำตอน deploy
+
+- ชีตใหม่/คอลัมน์ใหม่ถูกสร้างอัตโนมัติ: BloodPressureLogs, DailySteps, ImportLog, ExerciseLogs (10 คอลัมน์), Users (weekly_summary, appointment_reminder), Appointments (appointment_iso, time_24)
+- Script Properties ใหม่: `HEALTH_IMPORT_TOKEN` (สร้างด้วย `generateHealthImportToken`) และ `HEALTH_IMPORT_USER_ID`
+- Trigger ที่ต้องรันเอง: `setupWeeklySummaryTrigger`, `setupAppointmentReminderTrigger`
+- รายการตรวจก่อน/หลัง deploy อยู่ใน docs/release-checklist.md
+
+---
+
 # Version 56 (Apps Script Version @67)
 
 วันที่บันทึก: 18 กันยายน 2026
