@@ -359,6 +359,71 @@
     </div>
   </div>
 
+  <!-- APPOINTMENT MODAL (manual entry, edit, and review after a photo scan) -->
+  <div class="modal-overlay" id="apt-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2 id="apt-modal-title">📅 เพิ่มนัดหมอ</h2>
+        <button type="button" class="close-modal-btn" onclick="toggleAppointmentModal(false)" aria-label="ปิด">&times;</button>
+      </div>
+
+      <div id="apt-ocr-banner" class="ocr-banner is-hidden">
+        <img id="apt-photo-preview" class="ocr-banner__photo" alt="รูปใบนัดที่อัปโหลด" onclick="this.classList.toggle('is-zoomed')">
+        <div>
+          <p class="text-11 leading-snug">
+            <strong>AI อ่านได้ <span id="apt-ocr-count">0</span> ช่อง</strong> (ช่องที่มีกรอบสีเหลือง)
+            กรุณาเทียบกับรูปก่อนบันทึก แตะรูปเพื่อขยาย
+          </p>
+          <p id="apt-ocr-warning" class="text-11 leading-snug text-warn is-hidden">อ่านวันที่ไม่ได้ กรุณากรอกวันที่เอง</p>
+        </div>
+      </div>
+
+      <form id="apt-form" onsubmit="saveAppointment(event)">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="apt-date">วันที่นัด *</label>
+            <input type="date" id="apt-date" class="form-control" required>
+          </div>
+          <div class="form-group">
+            <label for="apt-time">เวลา</label>
+            <input type="time" id="apt-time" class="form-control">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="apt-hospital">โรงพยาบาล / คลินิก</label>
+          <input type="text" id="apt-hospital" class="form-control" maxlength="120" placeholder="เช่น โรงพยาบาลน่าน">
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="apt-department">แผนก / ห้องตรวจ</label>
+            <input type="text" id="apt-department" class="form-control" maxlength="120" placeholder="เช่น อายุรกรรม">
+          </div>
+          <div class="form-group">
+            <label for="apt-queue">เลขคิว / เลขที่นัด</label>
+            <input type="text" id="apt-queue" class="form-control" maxlength="30">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="apt-note">หมายเหตุ / สิ่งที่ต้องเตรียม</label>
+          <textarea id="apt-note" class="form-control" maxlength="500" rows="2" placeholder="เช่น งดน้ำงดอาหาร 8 ชั่วโมง, เจาะเลือดก่อนพบแพทย์"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="apt-patient">ชื่อผู้ป่วย (ไม่บังคับ)</label>
+          <input type="text" id="apt-patient" class="form-control" maxlength="120">
+        </div>
+        <div class="form-group is-hidden" id="apt-status-group">
+          <label for="apt-status">สถานะ</label>
+          <select id="apt-status" class="form-control">
+            <option value="confirmed">นัดอยู่</option>
+            <option value="done">ไปตามนัดแล้ว</option>
+            <option value="cancelled">ยกเลิก / เลื่อน</option>
+          </select>
+        </div>
+        <button type="submit" class="submit-btn">💾 บันทึกนัด</button>
+      </form>
+    </div>
+  </div>
+
   <!-- LAB TREND MODAL (tap a lab value on the health page) -->
   <div class="modal-overlay" id="lab-trend-modal">
     <div class="modal-content modal-content--narrow">

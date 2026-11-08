@@ -137,13 +137,16 @@ function computeWeeklySummary(input) {
     };
   }
 
+  var appointments = (input.appointments || []).slice(0, 3);
+
   return {
     hasData: !!(weight || bp || exercise || food),
     weekLabel: exerciseDayLabel(weekStart) + " - " + exerciseDayLabel(today),
     weight: weight,
     bp: bp,
     exercise: exercise,
-    food: food
+    food: food,
+    appointments: appointments
   };
 }
 
@@ -153,6 +156,11 @@ function computeWeeklySummary(input) {
  */
 function buildWeeklyAdvice(summary) {
   var tips = [];
+  var soon = (summary.appointments || []).filter(function(a) { return a.daysUntil !== null && a.daysUntil >= 0 && a.daysUntil <= 3; })[0];
+  if (soon) {
+    tips.push("มีนัดหมอ" + (soon.hospital ? " " + soon.hospital : "") + " " + appointmentCountdownLabel(soon.daysUntil) +
+      (soon.timeLabel ? " เวลา " + soon.timeLabel : "") + (soon.note ? " (" + soon.note + ")" : "") + " อย่าลืมเตรียมตัวและนำผลเลือด/บันทึกความดันไปด้วย");
+  }
   if (summary.bp && summary.bp.aboveThreshold) {
     tips.push("ความดันเฉลี่ยที่วัดเองสูงกว่าเกณฑ์ 135/85 ลองลดอาหารเค็มและวัดเช้า-เย็นต่อเนื่อง หากยังสูงควรปรึกษาแพทย์");
   }
@@ -318,6 +326,21 @@ function buildWeeklySummaryFlex(summary, links, adviceLines) {
     bubbles.push(weeklyBubble_("🍽️ อาหาร", WEEKLY_COLORS.food, foodRows));
   }
 
+  if (summary.appointments && summary.appointments.length) {
+    var apptRows = [];
+    summary.appointments.forEach(function(a, i) {
+      if (i > 0) apptRows.push({ type: "separator", color: "#F1F5F9", margin: "md" });
+      apptRows.push({ type: "text", text: (a.hospital || a.department || "นัดหมาย"), weight: "bold", size: "sm", color: WEEKLY_COLORS.text, wrap: true });
+      apptRows.push(weeklyRow_(a.dateLabel + (a.timeLabel ? " · " + a.timeLabel : ""), appointmentCountdownLabel(a.daysUntil), a.daysUntil <= 1 ? "#C2410C" : WEEKLY_COLORS.text));
+      if (a.department && a.hospital) apptRows.push(weeklyRow_("แผนก", a.department));
+      if (a.note) apptRows.push({ type: "text", text: "📝 " + a.note, size: "xs", color: "#92400E", wrap: true });
+    });
+    bubbles.push(weeklyBubble_("📅 นัดหมอที่กำลังมา", "#6D28D9", apptRows, links.health ? [{
+      type: "button", style: "link", height: "sm",
+      action: { type: "uri", label: "ดูตารางนัด", uri: links.health }
+    }] : null));
+  }
+
   var advice = (adviceLines || []).filter(function(l) { return String(l || "").trim() !== ""; });
   var adviceBody = advice.map(function(line) {
     return { type: "text", text: "• " + line, size: "sm", color: WEEKLY_COLORS.text, wrap: true };
@@ -366,7 +389,10 @@ function buildWeeklySummary(lineUserId, nowMs) {
     exerciseStats: summarizeExercise(getExerciseHistory(lineUserId), now),
     steps: getDailySteps(lineUserId),
     foods: foods,
-    targets: { calories: calorieTarget, sodium: nutritionTargets.sodium }
+    targets: { calories: calorieTarget, sodium: nutritionTargets.sodium },
+    appointments: buildAppointmentSchedule(getAppointments(lineUserId), now).upcoming
+      .filter(function(a) { return a.daysUntil !== null && a.daysUntil <= 14; })
+      .map(function(a) { return { hospital: a.hospital, department: a.department, note: a.note, dateLabel: a.dateLabel, timeLabel: a.timeLabel, daysUntil: a.daysUntil }; })
   });
 }
 

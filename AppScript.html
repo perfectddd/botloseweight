@@ -212,6 +212,7 @@
               { weight: 72.5, date: "08 Jun" }
             ],
             bloodPressure: buildMockBloodPressure(),
+            appointments: (function() { mockAppointmentRows = buildMockAppointmentRows(); return buildAppointmentSchedule(mockAppointmentRows, Date.now()); })(),
             steps: { today: 6240, avg7: 7580, daysWithData: 6 },
             exerciseStats: (function() { mockExerciseLogs = buildMockExerciseLogs(); return summarizeExercise(mockExerciseLogs, Date.now()); })(),
             bloodTestHistory: buildMockLabHistory(),
@@ -433,6 +434,7 @@
         renderBloodSummary(data.bloodTest);
         renderHomeTiles(data);
         renderBloodPressure(data.bloodPressure);
+        renderAppointments(data.appointments);
         renderExerciseStats(data.exerciseStats, data.steps);
         document.getElementById("weeklySummary").checked = !data.user || data.user.weeklySummary !== false;
 
@@ -579,6 +581,303 @@
         return { id: 400 + i, time: at(r[0], r[1]), name: r[2], calories: r[3], duration: r[4], reps: r[5],
                  type: r[6], met: r[7], distance: r[8], sets: r[9], weight: r[10] };
       });
+    }
+
+    /* ===================== DOCTOR APPOINTMENTS ===================== */
+    var mockAppointmentRows = [];
+    var editingAppointmentId = null;
+
+    function apptItemTitle(item) {
+      return item.hospital || item.department || "นัดหมาย";
+    }
+
+    function apptUrgencyChip(item) {
+      if (item.status === "done") return '<span class="chip chip--ok">ไปแล้ว ✓</span>';
+      if (item.overdue) return '<span class="chip chip--warn">เลยกำหนด ' + Math.abs(item.daysUntil) + ' วัน</span>';
+      var cls = item.urgency === "today" ? "chip--high" : item.urgency === "soon" ? "chip--warn" : item.urgency === "past" ? "chip--none" : "chip--ok";
+      return '<span class="chip ' + cls + '">' + escapeHtml(appointmentCountdownLabel(item.daysUntil)) + "</span>";
+    }
+
+    function renderAppointmentItem(item) {
+      var day = item.iso ? parseInt(item.iso.slice(8, 10), 10) : "?";
+      var month = item.iso ? APPT_MONTH_SHORT_TH[parseInt(item.iso.slice(5, 7), 10) - 1] : "";
+      var meta = [item.dateLabel, item.timeLabel, item.department].filter(Boolean).join(" · ");
+      var actions = "";
+      if (item.id) {
+        if (item.canMarkDone) {
+          actions += '<button type="button" class="appt-action" onclick="markAppointmentDone(' + Number(item.id) + ')">✓ ไปแล้ว</button>';
+        }
+        actions += '<button type="button" class="appt-action" onclick="openAppointmentModal(' + Number(item.id) + ')">✏️ แก้ไข</button>';
+        actions += '<button type="button" class="appt-action appt-action--danger" onclick="deleteAppointmentEntry(' + Number(item.id) + ')" aria-label="ลบนัด">🗑️</button>';
+      }
+      return '<div class="appt-item appt-item--' + escapeHtml(item.urgency || "past") + '">' +
+        '<div class="appt-date" aria-hidden="true"><strong>' + escapeHtml(day) + "</strong><small>" + escapeHtml(month) + "</small></div>" +
+        '<div class="appt-main">' +
+          '<div class="appt-title"><strong>' + escapeHtml(apptItemTitle(item)) + "</strong>" + apptUrgencyChip(item) + "</div>" +
+          '<div class="text-muted text-11">' + escapeHtml(meta) + "</div>" +
+          (item.queue ? '<div class="text-muted text-11">เลขคิว/เลขที่นัด: ' + escapeHtml(item.queue) + "</div>" : "") +
+          (item.note ? '<div class="appt-note">📝 ' + escapeHtml(item.note) + "</div>" : "") +
+        "</div>" +
+        (actions ? '<div class="appt-actions">' + actions + "</div>" : "") +
+        "</div>";
+    }
+
+    function renderAppointments(schedule) {
+      var upcomingEl = document.getElementById("appt-upcoming");
+      var pastWrap = document.getElementById("appt-past-wrap");
+      var pastEl = document.getElementById("appt-past");
+      var banner = document.getElementById("home-next-appt");
+      if (!upcomingEl) return;
+
+      if (!schedule || !schedule.hasAny) {
+        upcomingEl.innerHTML = '<div class="empty-message">ยังไม่มีนัดหมอ<br><span class="text-11">กด "เพิ่มนัด" หรือถ่ายรูปใบนัดเพื่อให้ AI อ่านให้ · พิมพ์ในแชตก็ได้ เช่น <strong>นัดหมอ 15 ธ.ค. 69 เวลา 9:00 โรงพยาบาลน่าน</strong></span></div>';
+        pastWrap.style.display = "none";
+        banner.style.display = "none";
+        return;
+      }
+
+      var rows = schedule.upcoming.map(renderAppointmentItem).join("");
+      rows += schedule.unknown.map(function(item) { return renderAppointmentItem(item); }).join("");
+      upcomingEl.innerHTML = rows || '<div class="empty-message">ไม่มีนัดที่กำลังจะมาถึง</div>';
+
+      if (schedule.past.length) {
+        pastEl.innerHTML = schedule.past.map(renderAppointmentItem).join("");
+        document.getElementById("appt-past-summary").textContent = "นัดที่ผ่านมาแล้ว (" + schedule.past.length + ")";
+        pastWrap.style.display = "block";
+      } else {
+        pastWrap.style.display = "none";
+      }
+
+      var next = schedule.next;
+      if (next) {
+        banner.innerHTML = '<span class="next-appt__icon" aria-hidden="true">📅</span><span class="next-appt__text"><strong>นัดหมอถัดไป · ' +
+          escapeHtml(appointmentCountdownLabel(next.daysUntil)) + "</strong><small>" +
+          escapeHtml([apptItemTitle(next), next.dateLabel, next.timeLabel].filter(Boolean).join(" · ")) + "</small></span>";
+        banner.className = "next-appt next-appt--" + next.urgency;
+        banner.style.display = "flex";
+      } else {
+        banner.style.display = "none";
+      }
+    }
+
+    function toggleAppointmentModal(show) {
+      document.getElementById("apt-modal").classList.toggle("active", show);
+    }
+
+    // Fills the form; aiFields marks inputs filled by the photo scan.
+    function fillAppointmentForm(values, aiFields) {
+      values = values || {};
+      var aiSet = {};
+      (aiFields || []).forEach(function(k) { aiSet[k] = true; });
+      var map = [
+        ["apt-date", "appointment_iso"], ["apt-time", "time_24"], ["apt-hospital", "hospital_name"],
+        ["apt-department", "department"], ["apt-queue", "queue_number"], ["apt-note", "note"], ["apt-patient", "patient_name"]
+      ];
+      map.forEach(function(pair) {
+        var input = document.getElementById(pair[0]);
+        input.value = values[pair[1]] || "";
+        input.classList.toggle("is-ai-filled", !!aiSet[pair[1]]);
+      });
+      document.getElementById("apt-status").value = values.status || "confirmed";
+    }
+
+    function setAppointmentMode(options) {
+      options = options || {};
+      editingAppointmentId = options.editingId || null;
+      document.getElementById("apt-modal-title").textContent = editingAppointmentId ? "✏️ แก้ไขนัดหมอ" : options.photo ? "📅 ตรวจทานใบนัดที่ AI อ่านได้" : "📅 เพิ่มนัดหมอ";
+      document.getElementById("apt-status-group").style.display = editingAppointmentId ? "block" : "none";
+      var banner = document.getElementById("apt-ocr-banner");
+      var preview = document.getElementById("apt-photo-preview");
+      preview.classList.remove("is-zoomed");
+      banner.style.display = options.photo ? "flex" : "none";
+      if (options.photo) {
+        preview.src = options.photo;
+        document.getElementById("apt-ocr-count").textContent = options.count || 0;
+      } else {
+        preview.removeAttribute("src");
+      }
+      document.getElementById("apt-ocr-warning").style.display = options.dateUnreadable ? "block" : "none";
+      appointmentSource = options.photo ? "photo" : "manual";
+      var content = document.querySelector("#apt-modal .modal-content");
+      if (content) content.scrollTop = 0;
+    }
+    var appointmentSource = "manual";
+
+    function findAppointmentById(id) {
+      var s = globalData && globalData.appointments;
+      if (!s) return null;
+      var all = [].concat(s.upcoming || [], s.past || [], s.unknown || []);
+      return all.filter(function(a) { return a.id === id; })[0] || null;
+    }
+
+    function openAppointmentModal(id) {
+      var item = id ? findAppointmentById(id) : null;
+      if (id && !item) return;
+      if (item) {
+        fillAppointmentForm({
+          appointment_iso: item.iso, time_24: item.time24, hospital_name: item.hospital, department: item.department,
+          queue_number: item.queue, note: item.note, patient_name: item.patient, status: item.status
+        }, []);
+        setAppointmentMode({ editingId: item.id });
+      } else {
+        fillAppointmentForm({}, []);
+        setAppointmentMode({});
+      }
+      toggleAppointmentModal(true);
+    }
+
+    function readAppointmentForm() {
+      return {
+        appointment_iso: document.getElementById("apt-date").value,
+        appointment_time_24: document.getElementById("apt-time").value,
+        hospital_name: document.getElementById("apt-hospital").value.trim(),
+        department: document.getElementById("apt-department").value.trim(),
+        queue_number: document.getElementById("apt-queue").value.trim(),
+        note: document.getElementById("apt-note").value.trim(),
+        patient_name: document.getElementById("apt-patient").value.trim(),
+        status: editingAppointmentId ? document.getElementById("apt-status").value : "confirmed"
+      };
+    }
+
+    function afterAppointmentChange(summary) {
+      renderDashboard(summary);
+      showPage("health", { scroll: false });
+      hideLoadingOverlay();
+    }
+
+    function appointmentFailure(err) {
+      hideLoadingOverlay();
+      alert("บันทึกไม่สำเร็จ: " + (err && err.message ? err.message : err));
+    }
+
+    function saveAppointment(e) {
+      e.preventDefault();
+      var data = readAppointmentForm();
+      var check = normalizeAppointmentInput(data, Date.now());
+      if (!check.ok) {
+        alert(check.reason);
+        return;
+      }
+      var editingId = editingAppointmentId;
+      toggleAppointmentModal(false);
+      showLoadingOverlay("กำลังบันทึกนัดหมอ...");
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        var runner = google.script.run.withSuccessHandler(afterAppointmentChange).withFailureHandler(appointmentFailure);
+        if (editingId) runner.updateUserAppointment(currentUserId, editingId, data);
+        else runner.saveUserAppointment(currentUserId, data);
+      } else {
+        setTimeout(function() {
+          var appt = check.appt;
+          var duplicate = mockAppointmentRows.some(function(r) {
+            return r.id !== editingId && r.status !== "cancelled" && r.iso === appt.appointment_iso && (r.time24 || "") === appt.time_24 &&
+              String(r.hospitalName || "").toLowerCase() === appt.hospital_name.toLowerCase();
+          });
+          if (duplicate) {
+            appointmentFailure(new Error("นัดนี้ (วัน เวลา และสถานที่เดียวกัน) มีอยู่ในตารางแล้ว"));
+            return;
+          }
+          var row = {
+            id: editingId || Date.now(), patientName: appt.patient_name, hospitalName: appt.hospital_name, department: appt.department,
+            queueNumber: appt.queue_number, note: appt.note, status: appt.status, iso: appt.appointment_iso, time24: appt.time_24,
+            appointmentDate: appt.appointment_date, appointmentTime: appt.appointment_time
+          };
+          mockAppointmentRows = mockAppointmentRows.filter(function(r) { return r.id !== editingId; });
+          mockAppointmentRows.push(row);
+          afterAppointmentChange(Object.assign(globalData, { appointments: buildAppointmentSchedule(mockAppointmentRows, Date.now()) }));
+        }, 500);
+      }
+    }
+
+    function markAppointmentDone(id) {
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        showLoadingOverlay("กำลังอัปเดต...");
+        google.script.run.withSuccessHandler(afterAppointmentChange).withFailureHandler(appointmentFailure)
+          .setUserAppointmentStatus(currentUserId, id, "done");
+      } else {
+        mockAppointmentRows.forEach(function(r) { if (r.id === id) r.status = "done"; });
+        globalData.appointments = buildAppointmentSchedule(mockAppointmentRows, Date.now());
+        renderAppointments(globalData.appointments);
+      }
+    }
+
+    function deleteAppointmentEntry(id) {
+      if (!confirm("ลบนัดนี้ออกจากตาราง? ลบแล้วกู้คืนไม่ได้")) return;
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        showLoadingOverlay("กำลังลบ...");
+        google.script.run.withSuccessHandler(afterAppointmentChange).withFailureHandler(appointmentFailure)
+          .deleteUserAppointment(currentUserId, id);
+      } else {
+        mockAppointmentRows = mockAppointmentRows.filter(function(r) { return r.id !== id; });
+        globalData.appointments = buildAppointmentSchedule(mockAppointmentRows, Date.now());
+        renderAppointments(globalData.appointments);
+      }
+    }
+
+    function onAppointmentPhotoSelected(input) {
+      var file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      if (file.type && file.type.indexOf("image/") !== 0) {
+        alert("กรุณาเลือกไฟล์รูปภาพ");
+        return;
+      }
+      showLoadingOverlay("กำลังเตรียมรูป...");
+      resizeImageFile(file, 1600, 0.85).then(function(dataUrl) {
+        showLoadingOverlay("AI กำลังอ่านใบนัด... (ประมาณ 10-20 วินาที)");
+        var base64 = dataUrl.split(",")[1];
+        var onResult = function(res) {
+          hideLoadingOverlay();
+          if (!res || !res.ok) {
+            alert((res && res.reason) || "อ่านรูปไม่สำเร็จ กรุณาลองใหม่");
+            return;
+          }
+          fillAppointmentForm(res.data, res.filledFields);
+          setAppointmentMode({ photo: dataUrl, count: res.filledFields.length, dateUnreadable: !!res.dateUnreadable });
+          toggleAppointmentModal(true);
+        };
+        if (typeof google !== "undefined" && google.script && google.script.run) {
+          google.script.run.withSuccessHandler(onResult)
+            .withFailureHandler(function(err) {
+              hideLoadingOverlay();
+              alert("อ่านรูปไม่สำเร็จ: " + (err && err.message ? err.message : err));
+            })
+            .analyzeAppointmentImage(currentUserId, base64, "image/jpeg");
+        } else {
+          setTimeout(function() {
+            var inTen = new Date(Date.now() + 10 * 86400000);
+            var iso = inTen.getFullYear() + "-" + ("0" + (inTen.getMonth() + 1)).slice(-2) + "-" + ("0" + inTen.getDate()).slice(-2);
+            onResult({
+              ok: true,
+              data: { hospital_name: "โรงพยาบาลน่าน", department: "จุดซักประวัติโรคไต", appointment_iso: iso, time_24: "08:30", queue_number: "45", note: "งดน้ำงดอาหารหลัง 20:00 น. เจาะเลือดก่อนพบแพทย์" },
+              filledFields: ["hospital_name", "department", "appointment_iso", "time_24", "queue_number", "note"],
+              dateUnreadable: false
+            });
+          }, 1200);
+        }
+      }).catch(function(err) {
+        hideLoadingOverlay();
+        alert(err.message || "เตรียมรูปไม่สำเร็จ");
+      });
+    }
+
+    // Mock Mode: sample appointments relative to today (same shape as Db.js getAppointments)
+    function buildMockAppointmentRows() {
+      function plus(days) {
+        var d = new Date(Date.now() + days * 86400000);
+        return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
+      }
+      function row(id, days, time, hospital, dept, queue, note, status) {
+        var iso = plus(days);
+        return { id: id, patientName: "", hospitalName: hospital, department: dept, queueNumber: queue, note: note, status: status || "confirmed",
+                 iso: iso, time24: time, appointmentDate: formatThaiDate(iso, false), appointmentTime: time + " น." };
+      }
+      return [
+        row(500, 2, "08:30", "โรงพยาบาลน่าน", "อายุรกรรม", "45", "งดน้ำงดอาหาร 8 ชั่วโมง เจาะเลือดก่อนพบแพทย์"),
+        row(501, 24, "10:00", "โรงพยาบาลน่าน", "คลินิกโรคไต", "-", ""),
+        row(502, 75, "13:30", "คลินิกกายภาพ", "", "-", "นำผลเลือดล่าสุดไปด้วย"),
+        row(503, -28, "09:00", "โรงพยาบาลน่าน", "อายุรกรรม", "12", "", "done")
+      ];
     }
 
     /* ===================== BLOOD PRESSURE ===================== */
@@ -1358,6 +1657,11 @@
       else if (kind === "weight") { showPage("exercise"); toggleAddWeightModal(true); }
       else if (kind === "exercise") { showPage("exercise"); toggleAddExerciseModal(true); }
       else if (kind === "lab") { showPage("health"); openNewBloodTestEntry(); }
+      else if (kind === "appt") { showPage("health"); openAppointmentModal(); }
+      else if (kind === "apptphoto") {
+        showPage("health");
+        document.getElementById("apt-photo-input").click();
+      }
       else if (kind === "labphoto") {
         showPage("health");
         document.getElementById("bt-photo-input").click();

@@ -14,6 +14,13 @@ var EXERCISE_EXTRA_HEADERS = [
   "avg_heart_rate", "steps", "met", "notes"
 ];
 
+/** Appointments sheet columns; appointment_iso and time_24 (added later) drive sorting and countdowns. */
+var APPOINTMENT_HEADERS = [
+  "timestamp", "line_user_id", "patient_name", "hospital_name",
+  "appointment_date", "appointment_time", "department", "queue_number",
+  "note", "created_at_str", "status", "appointment_iso", "time_24"
+];
+
 /** Daily step totals imported from the phone (one row per user, day and source). */
 var DAILY_STEPS_HEADERS = ["timestamp", "line_user_id", "day_index", "date", "steps", "source"];
 
@@ -83,11 +90,7 @@ function initializeDatabase() {
       "hdl", "ldl", "uric_acid", "bun", "creatinine", "test_date", "source", "fasting_hours",
       "hba1c", "egfr", "potassium", "phosphorus", "ast", "alt", "hemoglobin", "wbc", "platelets", "notes"
     ],
-    "Appointments": [
-      "timestamp", "line_user_id", "patient_name", "hospital_name",
-      "appointment_date", "appointment_time", "department", "queue_number",
-      "note", "created_at_str", "status"
-    ],
+    "Appointments": APPOINTMENT_HEADERS,
     "BloodPressureLogs": BLOOD_PRESSURE_HEADERS,
     "DailySteps": DAILY_STEPS_HEADERS,
     "ImportLog": IMPORT_LOG_HEADERS
@@ -241,14 +244,17 @@ function updateDatabaseSchema() {
     var appointmentsSheet = ss.getSheetByName("Appointments");
     if (!appointmentsSheet) {
       appointmentsSheet = ss.insertSheet("Appointments");
-      var aptHeaders = [
-        "timestamp", "line_user_id", "patient_name", "hospital_name",
-        "appointment_date", "appointment_time", "department", "queue_number",
-        "note", "created_at_str", "status"
-      ];
-      appointmentsSheet.appendRow(aptHeaders);
-      appointmentsSheet.getRange(1, 1, 1, aptHeaders.length).setFontWeight("bold");
+      appointmentsSheet.appendRow(APPOINTMENT_HEADERS);
+      appointmentsSheet.getRange(1, 1, 1, APPOINTMENT_HEADERS.length).setFontWeight("bold");
       appointmentsSheet.setFrozenRows(1);
+    } else if (appointmentsSheet.getLastColumn() > 0) {
+      var aptCurrent = appointmentsSheet.getRange(1, 1, 1, appointmentsSheet.getLastColumn()).getValues()[0];
+      var aptMissing = APPOINTMENT_HEADERS.filter(function(h) { return aptCurrent.indexOf(h) === -1; });
+      if (aptMissing.length > 0) {
+        appointmentsSheet.getRange(1, appointmentsSheet.getLastColumn() + 1, 1, aptMissing.length)
+          .setValues([aptMissing]).setFontWeight("bold");
+        delete _sheetDataCache["Appointments"];
+      }
     }
 
     // Ensure the phase 1 and phase 5 sheets exist
@@ -947,7 +953,8 @@ function getDailySummary(lineUserId) {
     bloodTestHistory: bloodTestHistory,
     bloodPressure: bloodPressure,
     exerciseStats: exerciseStats,
-    steps: getDailyStepsOverview(lineUserId, Date.now())
+    steps: getDailyStepsOverview(lineUserId, Date.now()),
+    appointments: buildAppointmentSchedule(getAppointments(lineUserId), Date.now())
   };
 }
 
@@ -1367,10 +1374,22 @@ function saveRoutinesBatch(lineUserId, routinesList) {
 }
 
 /**
- * Logs a medical appointment entry
+ * Logs a medical appointment entry. The date/time are normalised (Thai or Gregorian text,
+ * Buddhist years) into appointment_iso + time_24; slips whose date cannot be read are kept
+ * with the raw text so nothing from the OCR is lost.
+ * @return {boolean} false when an identical appointment (same day, time and place) already exists
  */
 function logAppointment(lineUserId, data) {
   lineUserId = sanitizeUserId(lineUserId);
+  data = data || {};
+  var norm = normalizeAppointmentInput(data, Date.now());
+  var fields = norm.ok ? norm.appt : {
+    hospital_name: data.hospital_name || "", patient_name: data.patient_name || "",
+    department: data.department || "", queue_number: data.queue_number || "-", note: data.note || "",
+    appointment_iso: "", appointment_date: data.appointment_date || "", time_24: "",
+    appointment_time: data.appointment_time || "", status: "confirmed"
+  };
+
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -1380,21 +1399,26 @@ function logAppointment(lineUserId, data) {
       initializeDatabase();
       sheet = ss.getSheetByName("Appointments");
     }
-    
+    updateDatabaseSchema();
+
+    if (fields.appointment_iso && findDuplicateAppointment_(lineUserId, fields)) return false;
+
     var record = {
       "timestamp": new Date(),
       "line_user_id": lineUserId,
-      "patient_name": data.patient_name || "",
-      "hospital_name": data.hospital_name || "",
-      "appointment_date": data.appointment_date || "",
-      "appointment_time": data.appointment_time || "",
-      "department": data.department || "",
-      "queue_number": data.queue_number || "-",
-      "note": data.note || "",
+      "patient_name": fields.patient_name,
+      "hospital_name": fields.hospital_name,
+      "appointment_date": fields.appointment_date,
+      "appointment_time": fields.appointment_time,
+      "department": fields.department,
+      "queue_number": fields.queue_number || "-",
+      "note": fields.note,
       "created_at_str": data.created_at || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd HH:mm น."),
-      "status": data.status || "confirmed"
+      "status": data.status || fields.status || "confirmed",
+      "appointment_iso": fields.appointment_iso,
+      "time_24": fields.time_24
     };
-    
+
     var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
     var dataRow = new Array(headers.length).fill("");
     for (var i = 0; i < headers.length; i++) {
@@ -1403,7 +1427,7 @@ function logAppointment(lineUserId, data) {
         dataRow[i] = record[h];
       }
     }
-    
+
     sheet.appendRow(dataRow);
     delete _sheetDataCache["Appointments"];
     return true;
@@ -1412,8 +1436,21 @@ function logAppointment(lineUserId, data) {
   }
 }
 
+/** Same user, same day, same time and same hospital (case-insensitive), not cancelled. */
+function findDuplicateAppointment_(lineUserId, fields) {
+  var rows = getAppointments(lineUserId);
+  var hospital = String(fields.hospital_name || "").toLowerCase();
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (r.status === "cancelled") continue;
+    if (r.iso === fields.appointment_iso && (r.time24 || "") === (fields.time_24 || "") &&
+        String(r.hospitalName || "").toLowerCase() === hospital) return true;
+  }
+  return false;
+}
+
 /**
- * Gets all appointments for a user
+ * Gets all appointments for a user (iso/time24 are derived from the text for older rows)
  */
 function getAppointments(lineUserId) {
   lineUserId = sanitizeUserId(lineUserId);
@@ -1421,6 +1458,7 @@ function getAppointments(lineUserId) {
   var userAppointments = [];
   for (var i = 0; i < logs.length; i++) {
     if (sanitizeUserId(logs[i].line_user_id) === lineUserId) {
+      var iso = formatAppointmentIsoCell_(logs[i].appointment_iso) || parseThaiDate(String(logs[i].appointment_date || ""), Date.now());
       userAppointments.push({
         id: logs[i]._rowIndex,
         patientName: logs[i].patient_name,
@@ -1431,11 +1469,92 @@ function getAppointments(lineUserId) {
         queueNumber: logs[i].queue_number,
         note: logs[i].note,
         createdAtStr: logs[i].created_at_str,
-        status: logs[i].status
+        status: logs[i].status || "confirmed",
+        iso: iso,
+        time24: formatAppointmentTimeCell_(logs[i].time_24) || parseApptTime(String(logs[i].appointment_time || ""))
       });
     }
   }
   return userAppointments;
+}
+
+/** Sheets turns "2026-12-15" into a Date cell; always hand back YYYY-MM-DD. */
+function formatAppointmentIsoCell_(value) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, "GMT+7", "yyyy-MM-dd");
+  }
+  var s = String(value || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+}
+
+/** ...and "09:00" into a Date (1899-12-30 + time); keep the time of day. */
+function formatAppointmentTimeCell_(value) {
+  if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, "GMT+7", "HH:mm");
+  }
+  var s = String(value || "").trim();
+  return /^\d{1,2}:\d{2}$/.test(s) ? (s.length === 4 ? "0" + s : s) : "";
+}
+
+/**
+ * Edits one of the user's appointments (keeps the original created time).
+ */
+function updateAppointment(lineUserId, rowIndex, data) {
+  lineUserId = sanitizeUserId(lineUserId);
+  rowIndex = parseInt(rowIndex, 10);
+  var norm = normalizeAppointmentInput(data || {}, Date.now());
+  if (!norm.ok) throw new Error(norm.reason);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    updateDatabaseSchema();
+    var sheet = getSpreadsheet().getSheetByName("Appointments");
+    if (!(rowIndex > 1) || rowIndex > sheet.getLastRow()) throw new Error("ไม่พบนัดหมายที่ต้องการแก้ไข");
+    var lastCol = sheet.getLastColumn();
+    var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var current = sheet.getRange(rowIndex, 1, 1, lastCol).getValues()[0];
+    if (sanitizeUserId(current[headers.indexOf("line_user_id")]) !== lineUserId) {
+      throw new Error("Unauthorized update request: row does not belong to the user.");
+    }
+    var fields = norm.appt;
+    var updated = {
+      "patient_name": fields.patient_name, "hospital_name": fields.hospital_name,
+      "appointment_date": fields.appointment_date, "appointment_time": fields.appointment_time,
+      "department": fields.department, "queue_number": fields.queue_number, "note": fields.note,
+      "status": fields.status, "appointment_iso": fields.appointment_iso, "time_24": fields.time_24
+    };
+    var row = headers.map(function(h, i) { return updated.hasOwnProperty(h) ? updated[h] : current[i]; });
+    sheet.getRange(rowIndex, 1, 1, lastCol).setValues([row]);
+    delete _sheetDataCache["Appointments"];
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Marks an appointment confirmed / done / cancelled. */
+function setAppointmentStatus(lineUserId, rowIndex, status) {
+  lineUserId = sanitizeUserId(lineUserId);
+  rowIndex = parseInt(rowIndex, 10);
+  if (APPT_STATUSES.indexOf(status) < 0) throw new Error("Invalid status");
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    updateDatabaseSchema();
+    var sheet = getSpreadsheet().getSheetByName("Appointments");
+    if (!(rowIndex > 1) || rowIndex > sheet.getLastRow()) throw new Error("ไม่พบนัดหมาย");
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var ownerCol = headers.indexOf("line_user_id") + 1;
+    var statusCol = headers.indexOf("status") + 1;
+    if (sanitizeUserId(sheet.getRange(rowIndex, ownerCol).getValue()) !== lineUserId) {
+      throw new Error("Unauthorized update request: row does not belong to the user.");
+    }
+    sheet.getRange(rowIndex, statusCol).setValue(status);
+    delete _sheetDataCache["Appointments"];
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**

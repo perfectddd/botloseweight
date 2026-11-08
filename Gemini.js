@@ -161,6 +161,8 @@ function parseFoodImage(base64Image, mimeType) {
                           "  \"hospital_name\": string (e.g. 'โรงพยาบาลน่าน', 'รพ.น่าน', or clinic name found on document header),\n" +
                           "  \"appointment_date\": string (date as shown in Thai, e.g. '17 กันยายน 2569' or converted from dd/mm/yyyy),\n" +
                           "  \"appointment_time\": string (time as shown, e.g. '08:30 น.'),\n" +
+                          "  \"appointment_date_iso\": string (the same date as YYYY-MM-DD in the Gregorian calendar; convert Buddhist years by subtracting 543, e.g. 17 กันยายน 2569 -> 2026-09-17; empty string if unreadable),\n" +
+                          "  \"appointment_time_24\": string (the same time as 24-hour HH:mm, empty string if not shown),\n" +
                           "  \"department\": string (clinic/location/service point/room, e.g. 'จุดซักประวัติโรคไต', 'ห้องตรวจ 3', 'อายุรกรรม'),\n" +
                           "  \"queue_number\": string (queue or slip number if present, otherwise '-'),\n" +
                           "  \"note\": string (instructions/remarks, e.g. 'งดน้ำงดอาหารหลัง 20:00 น., เจาะเลือดก่อนพบแพทย์'),\n" +

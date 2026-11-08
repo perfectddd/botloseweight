@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 
 // Apps Script shares one global scope across files; Db.js/Code.js rely on these helpers.
-const SHARED_LIBS = ["HealthRules.js", "BloodPressure.js", "Exercise.js"];
+const SHARED_LIBS = ["HealthRules.js", "BloodPressure.js", "Exercise.js", "Appointments.js"];
 
 function load(file, context) {
   vm.createContext(context);
@@ -416,6 +416,7 @@ function loadBpContext(extra) {
   load("HealthRules.js", ctx);
   load("BloodPressure.js", ctx);
   load("Exercise.js", ctx);
+  load("Appointments.js", ctx);
   return ctx;
 }
 
@@ -652,7 +653,8 @@ function createBloodTestSheet(headers, rows) {
     getRange: (row, col, numRows, numCols) => ({
       getValues: () => data.slice(row - 1, row - 1 + numRows).map(r => r.slice(col - 1, col - 1 + numCols)),
       getValue: () => data[row - 1][col - 1],
-      setValues: values => { data[row - 1] = values[0].slice(); }
+      setValues: values => { data[row - 1] = values[0].slice(); },
+      setValue: value => { data[row - 1][col - 1] = value; }
     }),
     appendRow: row => data.push(row.slice()),
     deleteRow: row => data.splice(row - 1, 1)
@@ -1233,6 +1235,369 @@ function testDbStepsImportLogAndWeightTimestamp() {
   assert.equal(savedUser.current_weight, 70.2, "newer reading updates the profile");
 }
 
+function testParseThaiDateAndTime() {
+  const ctx = loadBpContext();
+  const now = Date.parse("2026-11-08T05:00:00Z"); // Sunday 8 Nov 2026, Thai time
+  const d = t => ctx.parseThaiDate(t, now);
+
+  assert.equal(d("17 กันยายน 2569"), "2026-09-17");
+  assert.equal(d("17 ก.ย. 69"), "2026-09-17");
+  assert.equal(d("17/09/2569"), "2026-09-17");
+  assert.equal(d("17-9-26"), "2026-09-17");
+  assert.equal(d("2026-09-17"), "2026-09-17");
+  assert.equal(d("2569-09-17"), "2026-09-17");
+  assert.equal(d("๑๕ ธ.ค. ๒๕๖๙"), "2026-12-15", "Thai digits");
+  assert.equal(d("วันที่ 3 มีนาคม 2570 เวลา 9:00"), "2027-03-03");
+  assert.equal(d("15 ธันวาคม"), "2026-12-15", "no year: next occurrence");
+  assert.equal(d("5 ม.ค."), "2027-01-05", "no year: rolls into next year");
+  assert.equal(d("พรุ่งนี้"), "2026-11-09");
+  assert.equal(d("มะรืนนี้"), "2026-11-10");
+  assert.equal(d("30 กุมภาพันธ์ 2569"), "", "impossible dates are rejected");
+  assert.equal(d("31/04/2569"), "");
+  assert.equal(d("ไม่มีวันที่"), "");
+  assert.equal(d(""), "");
+
+  const t = x => ctx.parseApptTime(x);
+  assert.equal(t("08:30 น."), "08:30");
+  assert.equal(t("8.30"), "08:30");
+  assert.equal(t("๐๙:๓๐"), "09:30");
+  assert.equal(t("9 โมง"), "09:00");
+  assert.equal(t("9 โมงครึ่ง"), "09:30");
+  assert.equal(t("10 โมงเช้า"), "10:00");
+  assert.equal(t("บ่าย 2"), "14:00");
+  assert.equal(t("บ่าย 2 โมงครึ่ง"), "14:30");
+  assert.equal(t("5 โมงเย็น"), "17:00");
+  assert.equal(t("เที่ยง"), "12:00");
+  assert.equal(t("2 โมง"), "", "ambiguous");
+  assert.equal(t("25:00"), "");
+  assert.equal(t(""), "");
+
+  assert.equal(ctx.formatThaiDate("2026-12-15"), "อ. 15 ธ.ค. 2569");
+  assert.equal(ctx.formatThaiDate("2026-12-15", false), "15 ธ.ค. 2569");
+  assert.equal(ctx.formatThaiDate("nope"), "");
+  assert.equal(ctx.appointmentCountdownLabel(0), "วันนี้");
+  assert.equal(ctx.appointmentCountdownLabel(1), "พรุ่งนี้");
+  assert.equal(ctx.appointmentCountdownLabel(5), "อีก 5 วัน");
+  assert.equal(ctx.appointmentCountdownLabel(-2), "ผ่านมา 2 วัน");
+}
+
+function testNormalizeAppointmentInput() {
+  const ctx = loadBpContext();
+  const now = Date.parse("2026-11-08T05:00:00Z");
+  const n = raw => JSON.parse(JSON.stringify(ctx.normalizeAppointmentInput(raw, now)));
+
+  const ok = n({ hospital_name: "  โรงพยาบาลน่าน ", appointment_date: "17 กันยายน 2569", appointment_time: "08:30 น.", department: "อายุรกรรม", queue_number: "", note: "งดน้ำ" });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.appt.appointment_iso, "2026-09-17");
+  assert.equal(ok.appt.appointment_date, "17 ก.ย. 2569", "date text is rewritten consistently");
+  assert.equal(ok.appt.time_24, "08:30");
+  assert.equal(ok.appt.appointment_time, "08:30 น.");
+  assert.equal(ok.appt.hospital_name, "โรงพยาบาลน่าน");
+  assert.equal(ok.appt.queue_number, "-");
+  assert.equal(ok.appt.status, "confirmed");
+
+  // Machine-readable fields win, and the form/OCR aliases both work
+  assert.equal(n({ appointment_date_iso: "2026-12-01", appointment_date: "ผิด" }).appt.appointment_iso, "2026-12-01");
+  assert.equal(n({ appointment_iso: "2026-12-01", time_24: "13:05" }).appt.time_24, "13:05");
+  assert.equal(n({ appointment_iso: "2026-12-01", status: "done" }).appt.status, "done");
+  assert.equal(n({ appointment_iso: "2026-12-01", status: "weird" }).appt.status, "confirmed");
+
+  assert.equal(n({ hospital_name: "x" }).ok, false, "a date is required");
+  assert.equal(n({ appointment_date: "99/99/2569" }).ok, false);
+  assert.equal(n({ appointment_iso: "2031-01-01" }).ok, false, "more than 3 years ahead");
+  assert.equal(n({ appointment_iso: "2020-01-01" }).ok, false, "more than 3 years ago");
+  assert.equal(n(null).ok, false);
+  assert.equal(n({ appointment_iso: "2026-12-01", note: "x".repeat(900) }).appt.note.length, 500);
+}
+
+function testBuildAppointmentSchedule() {
+  const ctx = loadBpContext();
+  const now = Date.parse("2026-11-08T05:00:00Z"); // Sun 8 Nov 2026
+  const row = (id, iso, time, extra) => Object.assign({
+    id, hospitalName: "รพ." + id, department: "", queueNumber: "-", note: "", status: "confirmed",
+    appointmentDate: ctx.formatThaiDate(iso, false), appointmentTime: time ? time + " น." : "", iso, time24: time
+  }, extra || {});
+  const schedule = JSON.parse(JSON.stringify(ctx.buildAppointmentSchedule([
+    row(1, "2026-12-20", "09:00"),
+    row(2, "2026-11-08", "15:00"),            // today
+    row(3, "2026-11-10", "08:30", { note: "งดน้ำงดอาหาร" }),
+    row(4, "2026-11-10", "07:00"),            // same day, earlier time
+    row(5, "2026-10-01", "09:00"),            // past, never marked done
+    row(6, "2026-11-20", "09:00", { status: "done" }),     // future but done -> past
+    row(7, "2026-11-12", "09:00", { status: "cancelled" }),
+    // Legacy rows have only the slip text (no iso/time24 columns)
+    { id: 8, hospitalName: "รพ.เก่า", appointmentDate: "25 พฤศจิกายน 2569", appointmentTime: "10:30 น.", status: "" },
+    { id: 9, hospitalName: "รพ.อ่านไม่ออก", appointmentDate: "ไม่ชัด", appointmentTime: "", status: "confirmed" }
+  ], now)));
+
+  assert.deepEqual(schedule.upcoming.map(a => a.id), [2, 4, 3, 8, 1], "ordered by date, then time");
+  assert.equal(schedule.next.id, 2);
+  assert.equal(schedule.upcoming[0].urgency, "today");
+  assert.equal(schedule.upcoming[0].daysUntil, 0);
+  assert.equal(schedule.upcoming[1].urgency, "soon");
+  assert.equal(schedule.upcoming[2].note, "งดน้ำงดอาหาร");
+  assert.equal(schedule.upcoming[3].iso, "2026-11-25", "legacy slip text is parsed");
+  assert.equal(schedule.upcoming[3].time24, "10:30");
+  assert.equal(schedule.upcoming[3].urgency, "later");
+  assert.equal(schedule.upcoming[4].urgency, "later");
+  assert.equal(schedule.upcoming[0].canMarkDone, true);
+  assert.deepEqual(schedule.past.map(a => a.id), [6, 5], "newest first; done items always move to the past list");
+  assert.equal(schedule.past[1].overdue, true, "a past appointment never confirmed is flagged");
+  assert.equal(schedule.past[0].overdue, false);
+  assert.equal(schedule.past[0].canMarkDone, false);
+  assert.deepEqual(schedule.unknown.map(a => a.id), [9]);
+  assert.equal(schedule.cancelledCount, 1);
+  assert.equal(schedule.hasAny, true);
+
+  const empty = ctx.buildAppointmentSchedule([], now);
+  assert.equal(empty.hasAny, false);
+  assert.equal(empty.next, null);
+}
+
+function testParseAppointmentText() {
+  const ctx = loadBpContext();
+  const now = Date.parse("2026-11-08T05:00:00Z");
+  const p = t => {
+    const r = ctx.parseAppointmentText(t, now);
+    return r ? JSON.parse(JSON.stringify(r)) : null;
+  };
+
+  const full = p("นัดหมอ 15 ธ.ค. 69 เวลา 9:00 โรงพยาบาลน่าน แผนกอายุรกรรม งดน้ำงดอาหาร");
+  assert.equal(full.needDate, false);
+  assert.equal(full.appt.appointment_iso, "2026-12-15");
+  assert.equal(full.appt.time_24, "09:00");
+  assert.equal(full.appt.hospital_name, "โรงพยาบาลน่าน");
+  assert.equal(full.appt.department, "อายุรกรรม");
+  assert.equal(full.appt.note, "งดน้ำงดอาหาร");
+  assert.equal(p("นัดตรวจพรุ่งนี้ 10 โมงเช้า รพ.น่าน").appt.appointment_iso, "2026-11-09");
+  assert.equal(p("นัดตรวจพรุ่งนี้ 10 โมงเช้า รพ.น่าน").appt.hospital_name, "โรงพยาบาลน่าน");
+  assert.equal(p("นัดหมอ").needDate, true, "asks for a date");
+  assert.equal(p("นัดหมอ ปีหน้า").needDate, true);
+  assert.equal(p("กินข้าวมันไก่ 500 kcal"), null);
+  assert.equal(p("วิ่ง 5 กม. 30 นาที"), null);
+  assert.equal(p("ความดัน 135/85"), null);
+  assert.equal(p("นัด".repeat(100)), null);
+}
+
+function testAppointmentChatFlow() {
+  const { context } = createControllerContext({});
+  load("LineBot.js", context);
+  let uuidCounter = 0;
+  context.Utilities = { getUuid: () => "token" + (++uuidCounter) + "-aaaa-bbbb" };
+  const cache = {};
+  const cards = [];
+  const texts = [];
+  let saved = null;
+  let saveResult = true;
+  context.CacheService = { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) };
+  context.sendFlexAppointmentLog = (...args) => cards.push(args);
+  context.sendLineMessage = (u, t, m) => { texts.push(m); return true; };
+  context.logAppointment = (id, data) => { saved = data; return saveResult; };
+  context.analyzeUserInput = () => { throw new Error("must not reach the AI"); };
+
+  context.handleTextMessage("U1", "นัดหมอ 15 ธ.ค. 69 เวลา 9:00 โรงพยาบาลน่าน", "rt1");
+  assert.equal(cards.length, 1, "a confirmation card is sent, nothing is saved yet");
+  assert.equal(saved, null);
+  const token = cards[0][2];
+  assert.ok(token && cache["pending_apt_" + token]);
+  assert.equal(JSON.parse(cache["pending_apt_" + token]).appointment_iso, "2026-12-15");
+
+  context.handleTextMessage("U1", "นัดหมอ", "rt2");
+  assert.match(texts[texts.length - 1].text, /ระบุวันที่/);
+  assert.equal(cards.length, 1);
+
+  context.handlePostbackEvent("U1", "action=approve_appointment&token=" + token, "rt3");
+  assert.equal(saved.appointment_iso, "2026-12-15");
+  assert.match(texts[texts.length - 1].text, /บันทึกข้อมูลใบนัดหมายแพทย์สำเร็จ/);
+  assert.equal(cache["pending_apt_" + token], undefined, "token is single-use");
+
+  // Approving an appointment that is already in the table says so instead of duplicating it
+  saveResult = false;
+  context.handleTextMessage("U1", "นัดหมอ 15 ธ.ค. 69 โรงพยาบาลน่าน", "rt4");
+  context.handlePostbackEvent("U1", "action=approve_appointment&token=" + cards[1][2], "rt5");
+  assert.match(texts[texts.length - 1].text, /มีอยู่ในตารางนัดแล้ว/);
+}
+
+function testAppointmentStorage() {
+  const ctx = loadBpContext({
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    Utilities: {
+      formatDate: (d, tz, fmt) => {
+        const t = new Date(d.getTime() + 7 * 3600000);
+        const y = t.getUTCFullYear(), m = String(t.getUTCMonth() + 1).padStart(2, "0"), day = String(t.getUTCDate()).padStart(2, "0");
+        const hh = String(t.getUTCHours()).padStart(2, "0"), mm = String(t.getUTCMinutes()).padStart(2, "0");
+        return fmt === "yyyy-MM-dd" ? y + "-" + m + "-" + day : fmt === "HH:mm" ? hh + ":" + mm : y + "-" + m + "-" + day + " " + hh + ":" + mm + " น.";
+      }
+    }
+  });
+  load("Db.js", ctx);
+  const headers = ctx.APPOINTMENT_HEADERS;
+  const col = name => headers.indexOf(name);
+  const legacy = new Array(headers.length).fill("");
+  legacy[col("timestamp")] = new Date("2026-10-01T03:00:00Z");
+  legacy[col("line_user_id")] = "U1";
+  legacy[col("hospital_name")] = "รพ.เก่า";
+  legacy[col("appointment_date")] = "25 พฤศจิกายน 2569";
+  legacy[col("appointment_time")] = "10:30 น.";
+  legacy[col("status")] = "confirmed";
+  const other = legacy.slice();
+  other[col("line_user_id")] = "U2";
+  const sheet = createBloodTestSheet(headers, [legacy, other]);
+  ctx.getSpreadsheet = () => ({ getSheetByName: () => sheet });
+  ctx.updateDatabaseSchema = () => {};
+
+  // Older rows get iso/time24 from their slip text; Sheets Date/time cells are converted back
+  const rows = ctx.getAppointments("U1");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].iso, "2026-11-25");
+  assert.equal(rows[0].time24, "10:30");
+  assert.equal(ctx.formatAppointmentIsoCell_(new Date("2026-12-14T17:00:00Z")), "2026-12-15", "a Date cell is read in Thai time");
+  assert.equal(ctx.formatAppointmentTimeCell_(new Date("1899-12-30T02:15:00Z")), "09:15");
+  assert.equal(ctx.formatAppointmentTimeCell_("9:05"), "09:05");
+
+  // New rows are normalised; the same appointment is not saved twice
+  assert.equal(ctx.logAppointment("U1", { hospital_name: "โรงพยาบาลน่าน", appointment_date: "15 ธ.ค. 69", appointment_time: "9 โมง", note: "งดน้ำ" }), true);
+  const added = Object.fromEntries(headers.map((h, i) => [h, sheet.data[sheet.data.length - 1][i]]));
+  assert.equal(added.appointment_iso, "2026-12-15");
+  assert.equal(added.time_24, "09:00");
+  assert.equal(added.appointment_date, "15 ธ.ค. 2569");
+  assert.equal(added.appointment_time, "09:00 น.");
+  assert.equal(added.status, "confirmed");
+  assert.equal(ctx.logAppointment("U1", { hospital_name: "โรงพยาบาลน่าน", appointment_date_iso: "2026-12-15", appointment_time_24: "09:00" }), false, "duplicate");
+  assert.equal(ctx.logAppointment("U1", { hospital_name: "โรงพยาบาลน่าน", appointment_date_iso: "2026-12-15", appointment_time_24: "13:00" }), true, "another time is a new appointment");
+  assert.equal(ctx.logAppointment("U2", { hospital_name: "โรงพยาบาลน่าน", appointment_date_iso: "2026-12-15", appointment_time_24: "09:00" }), true, "other users are independent");
+
+  // An unreadable date from the OCR is still kept as text instead of being lost
+  const before = sheet.data.length;
+  assert.equal(ctx.logAppointment("U1", { hospital_name: "รพ.ภาพเบลอ", appointment_date: "วันที่ ?? ??" }), true);
+  assert.equal(sheet.data.length, before + 1);
+  assert.equal(sheet.data[before][col("appointment_iso")], "");
+  assert.equal(sheet.data[before][col("appointment_date")], "วันที่ ?? ??");
+
+  // Edit keeps ownership rules and the original created time
+  const rowIndex = 4; // header=1, legacy U1=2, other U2=3, first appended row=4
+  const createdTs = sheet.data[rowIndex - 1][0];
+  assert.equal(ctx.updateAppointment("U1", rowIndex, { hospital_name: "โรงพยาบาลน่าน", appointment_iso: "2026-12-16", time_24: "10:00", department: "ไต", status: "done" }), true);
+  assert.equal(sheet.data[rowIndex - 1][col("appointment_iso")], "2026-12-16");
+  assert.equal(sheet.data[rowIndex - 1][col("department")], "ไต");
+  assert.equal(sheet.data[rowIndex - 1][col("status")], "done");
+  assert.equal(sheet.data[rowIndex - 1][0], createdTs);
+  assert.throws(() => ctx.updateAppointment("U3", rowIndex, { appointment_iso: "2026-12-16" }), /Unauthorized/);
+  assert.throws(() => ctx.updateAppointment("U1", 3, { appointment_iso: "2026-12-16" }), /Unauthorized/, "row 3 belongs to U2");
+  assert.throws(() => ctx.updateAppointment("U1", rowIndex, { hospital_name: "x" }), /วันที่/);
+  assert.throws(() => ctx.updateAppointment("U1", 99, { appointment_iso: "2026-12-16" }));
+
+  assert.equal(ctx.setAppointmentStatus("U1", rowIndex, "cancelled"), true);
+  assert.equal(sheet.data[rowIndex - 1][col("status")], "cancelled");
+  assert.throws(() => ctx.setAppointmentStatus("U1", rowIndex, "bogus"), /Invalid status/);
+  assert.throws(() => ctx.setAppointmentStatus("U2", rowIndex, "done"), /Unauthorized/);
+  assert.equal(ctx.logAppointment("U1", { hospital_name: "โรงพยาบาลน่าน", appointment_iso: "2026-12-16", time_24: "10:00" }), true, "a cancelled slot can be booked again");
+}
+
+function testAnalyzeAppointmentImage() {
+  const { context } = createControllerContext({});
+  context.sanitizeUserId = id => String(id || "");
+  let received = null;
+  context.parseFoodImage = (b64, mime) => {
+    received = { b64, mime };
+    return {
+      image_type: "medical_appointment", hospital_name: "โรงพยาบาลน่าน", patient_name: "คุณสมชาย", department: "จุดซักประวัติโรคไต",
+      appointment_date: "17 กันยายน 2569", appointment_date_iso: "2026-09-17", appointment_time: "08:30 น.", appointment_time_24: "08:30",
+      queue_number: "45", note: "งดน้ำงดอาหารหลัง 20:00 น."
+    };
+  };
+  const r = JSON.parse(JSON.stringify(context.analyzeAppointmentImage("U1", "data:image/jpeg;base64,QUJD", "image/jpeg")));
+  assert.equal(received.b64, "QUJD");
+  assert.equal(r.ok, true);
+  assert.equal(r.data.appointment_iso, "2026-09-17");
+  assert.equal(r.data.time_24, "08:30");
+  assert.equal(r.data.queue_number, "45");
+  assert.equal(r.dateUnreadable, false);
+  assert.ok(r.filledFields.indexOf("appointment_iso") >= 0);
+
+  // Falls back to the printed Thai date when the AI gives no ISO date
+  context.parseFoodImage = () => ({ image_type: "medical_appointment", hospital_name: "รพ.น่าน", appointment_date: "๑๗ ก.ย. ๖๙", appointment_time: "9 โมง", queue_number: "-" });
+  const thai = context.analyzeAppointmentImage("U1", "QUJD", "image/png");
+  assert.equal(thai.data.appointment_iso, "2026-09-17");
+  assert.equal(thai.data.time_24, "09:00");
+  assert.equal(thai.data.queue_number, "", "a dash is not a queue number");
+
+  context.parseFoodImage = () => ({ image_type: "medical_appointment", hospital_name: "รพ.ภาพเบลอ", appointment_date: "??" });
+  const blurry = context.analyzeAppointmentImage("U1", "QUJD", "image/png");
+  assert.equal(blurry.ok, true);
+  assert.equal(blurry.dateUnreadable, true, "the form asks the user to fill the date");
+
+  context.parseFoodImage = () => ({ image_type: "food", food_name: "ข้าว" });
+  assert.match(context.analyzeAppointmentImage("U1", "QUJD", "image/png").reason, /ไม่ใช่ใบนัด/);
+  assert.equal(context.analyzeAppointmentImage("U1", "QUJD", "image/gif").ok, false);
+  assert.equal(context.analyzeAppointmentImage("U1", "", "image/png").ok, false);
+  assert.throws(() => context.analyzeAppointmentImage("", "QUJD", "image/png"));
+}
+
+function testSaveUserAppointmentApi() {
+  const { context } = createControllerContext({});
+  const saved = [];
+  let duplicate = false;
+  context.ensureUserRegistered = () => {};
+  context.logAppointment = (id, appt) => { saved.push(appt); return !duplicate; };
+  context.getDailySummary = () => ({ ok: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.saveUserAppointment("U1", { hospital_name: "รพ.", appointment_iso: "2026-12-15", appointment_time_24: "09:00" }))), { ok: true });
+  assert.equal(saved[0].appointment_iso, "2026-12-15");
+  assert.throws(() => context.saveUserAppointment("U1", { hospital_name: "รพ." }), /วันที่/);
+  duplicate = true;
+  assert.throws(() => context.saveUserAppointment("U1", { hospital_name: "รพ.", appointment_iso: "2026-12-15" }), /มีอยู่ในตารางแล้ว/);
+}
+
+function testClientAppointmentScriptMatchesServer() {
+  const server = load("Appointments.js", { console });
+  const client = vm.createContext({});
+  vm.runInContext(server.getClientAppointmentScript(), client);
+  const now = Date.parse("2026-11-08T05:00:00Z");
+  ["17 กันยายน 2569", "๕ ม.ค.", "พรุ่งนี้", "31/04/2569"].forEach(t => assert.equal(client.parseThaiDate(t, now), server.parseThaiDate(t, now)));
+  assert.equal(client.parseApptTime("บ่าย 2"), "14:00");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(client.normalizeAppointmentInput({ appointment_iso: "2026-12-15", time_24: "09:00", hospital_name: "x" }, now))),
+    JSON.parse(JSON.stringify(server.normalizeAppointmentInput({ appointment_iso: "2026-12-15", time_24: "09:00", hospital_name: "x" }, now)))
+  );
+  const list = [{ id: 1, hospitalName: "a", iso: "2026-11-10", time24: "08:00", status: "confirmed" }];
+  assert.equal(client.buildAppointmentSchedule(list, now).next.daysUntil, 2);
+  assert.equal(client.appointmentCountdownLabel(2), "อีก 2 วัน");
+  assert.ok(!/<\/script/i.test(server.getClientAppointmentScript()));
+}
+
+function testWeeklySummaryIncludesAppointments() {
+  const ctx = loadBpContext();
+  load("WeeklySummary.js", ctx);
+  const now = Date.parse("2026-11-08T13:00:00Z");
+  const appointments = [
+    { hospital: "โรงพยาบาลน่าน", department: "อายุรกรรม", note: "งดน้ำงดอาหาร", dateLabel: "อ. 10 พ.ย. 2569", timeLabel: "08:30 น.", daysUntil: 2 },
+    { hospital: "คลินิกไต", department: "", note: "", dateLabel: "พ. 18 พ.ย. 2569", timeLabel: "", daysUntil: 10 },
+    { hospital: "ก", daysUntil: 11 }, { hospital: "ข", daysUntil: 12 }
+  ];
+  const summary = ctx.computeWeeklySummary({
+    nowMs: now, weights: [{ time: now - 3600000, weight: 70 }], bloodPressure: [], exerciseStats: ctx.summarizeExercise([], now),
+    steps: [], foods: [], targets: {}, appointments
+  });
+  assert.equal(summary.appointments.length, 3, "at most three appointments");
+
+  const advice = ctx.buildWeeklyAdvice(JSON.parse(JSON.stringify(summary)));
+  assert.match(advice[0], /มีนัดหมอ โรงพยาบาลน่าน อีก 2 วัน เวลา 08:30 น\. \(งดน้ำงดอาหาร\)/);
+  assert.ok(advice.length <= 2);
+
+  const flex = ctx.buildWeeklySummaryFlex(JSON.parse(JSON.stringify(summary)), { health: "https://liff.line.me/x?page=health" }, advice);
+  const bubbles = flex.contents.contents;
+  assert.equal(bubbles.length, 3, "weight, appointments, advice");
+  bubbles.forEach((b, i) => ["header", "body"].forEach(part => validateFlexNode(b[part], "bubble" + i + "." + part)));
+  const apptBubble = JSON.stringify(bubbles[1]);
+  assert.match(apptBubble, /นัดหมอที่กำลังมา/);
+  assert.match(apptBubble, /อีก 2 วัน/);
+  assert.match(apptBubble, /งดน้ำงดอาหาร/);
+
+  const none = ctx.buildWeeklySummaryFlex(Object.assign({}, JSON.parse(JSON.stringify(summary)), { appointments: [] }), {}, ["ok"]);
+  assert.equal(none.contents.contents.length, 2);
+  assert.equal(ctx.computeWeeklySummary({ nowMs: now, weights: [], bloodPressure: [], exerciseStats: ctx.summarizeExercise([], now), steps: [], foods: [], targets: {}, appointments }).hasData, false, "appointments alone never trigger a message");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -1267,6 +1632,16 @@ testNormalizeHealthImportItems();
 testImportHealthDataAuthDedupAndWrites();
 testDoPostRoutesHealthImport();
 testDbStepsImportLogAndWeightTimestamp();
-console.log("Smoke tests passed (34/34)");
+testParseThaiDateAndTime();
+testNormalizeAppointmentInput();
+testBuildAppointmentSchedule();
+testParseAppointmentText();
+testAppointmentChatFlow();
+testAppointmentStorage();
+testAnalyzeAppointmentImage();
+testSaveUserAppointmentApi();
+testClientAppointmentScriptMatchesServer();
+testWeeklySummaryIncludesAppointments();
+console.log("Smoke tests passed (44/44)");
 
 

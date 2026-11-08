@@ -247,6 +247,22 @@ function handleTextMessage(lineUserId, text, replyToken) {
     return;
   }
   
+  // Appointment booked by text: "นัดหมอ 15 ธ.ค. 69 เวลา 9:00 โรงพยาบาลน่าน" (confirm card, no AI call)
+  var apptText = parseAppointmentText(text, Date.now());
+  if (apptText) {
+    if (apptText.needDate) {
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "📅 อยากบันทึกนัดหมอใช่ไหมครับ ระบุวันที่ด้วยนะครับ เช่น\nนัดหมอ 15 ธ.ค. 69 เวลา 9:00 โรงพยาบาลน่าน แผนกอายุรกรรม\n\nหรือส่งรูปใบนัดมาให้บอทอ่านให้ก็ได้ครับ"
+      });
+      return;
+    }
+    var aptToken = Utilities.getUuid().substring(0, 8);
+    CacheService.getScriptCache().put("pending_apt_" + aptToken, JSON.stringify(apptText.appt), 21600);
+    sendFlexAppointmentLog(lineUserId, apptText.appt, aptToken, replyToken);
+    return;
+  }
+
   // Blood pressure fast path: "ความดัน 135/85 ชีพจร 72", "135/85/72" (no Gemini call needed)
   var bp = parseBloodPressureText(text);
   if (bp) {
@@ -506,8 +522,15 @@ function handlePostbackEvent(lineUserId, postbackData, replyToken) {
       }
       
       var aptData = JSON.parse(cached);
-      logAppointment(lineUserId, aptData);
+      var aptSaved = logAppointment(lineUserId, aptData);
       CacheService.getScriptCache().remove("pending_apt_" + token);
+      if (aptSaved === false) {
+        sendLineMessage(lineUserId, replyToken, {
+          type: "text",
+          text: "ℹ️ นัดนี้ (" + (aptData.hospital_name || "นัดหมาย") + " " + (aptData.appointment_date || "") + ") มีอยู่ในตารางนัดแล้วครับ ไม่ได้บันทึกซ้ำ"
+        });
+        return;
+      }
       
       sendLineMessage(lineUserId, replyToken, {
         type: "text",
@@ -1198,10 +1221,78 @@ function getUserAppointments(lineUserId) {
   return getAppointments(lineUserId);
 }
 
+/** Client API: saves an appointment typed in the Dashboard form (or confirmed after the photo scan). */
+function saveUserAppointment(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  var norm = normalizeAppointmentInput(data || {}, Date.now());
+  if (!norm.ok) throw new Error(norm.reason);
+  var saved = logAppointment(lineUserId, norm.appt);
+  if (saved === false) throw new Error("นัดนี้ (วัน เวลา และสถานที่เดียวกัน) มีอยู่ในตารางแล้ว");
+  return getDailySummary(lineUserId);
+}
+
+/** Client API: edits an appointment (including its status) and returns the refreshed summary. */
+function updateUserAppointment(lineUserId, rowIndex, data) {
+  updateAppointment(lineUserId, rowIndex, data);
+  return getDailySummary(lineUserId);
+}
+
+/** Client API: marks an appointment confirmed / done / cancelled. */
+function setUserAppointmentStatus(lineUserId, rowIndex, status) {
+  setAppointmentStatus(lineUserId, rowIndex, status);
+  return getDailySummary(lineUserId);
+}
+
+/**
+ * Client API: reads a photographed appointment slip. Nothing is saved until the user
+ * reviews the fields and calls saveUserAppointment().
+ * @return {{ok:boolean, data?:Object, filledFields?:string[], reason?:string}}
+ */
+function analyzeAppointmentImage(lineUserId, base64Image, mimeType) {
+  lineUserId = sanitizeUserId(lineUserId);
+  if (!lineUserId) throw new Error("Missing LINE user ID");
+  mimeType = String(mimeType || "").toLowerCase();
+  if (BLOOD_TEST_IMAGE_MIME_TYPES.indexOf(mimeType) < 0) return { ok: false, reason: "รองรับเฉพาะรูป JPG, PNG หรือ WEBP" };
+  base64Image = String(base64Image || "").replace(/^data:[^,]*,/, "");
+  if (!base64Image) return { ok: false, reason: "ไม่พบข้อมูลรูปภาพ" };
+  if (base64Image.length > BLOOD_TEST_IMAGE_MAX_BASE64) return { ok: false, reason: "รูปมีขนาดใหญ่เกินไป กรุณาลองรูปที่เล็กลง" };
+
+  var result;
+  try {
+    result = parseFoodImage(base64Image, mimeType);
+  } catch (err) {
+    logErrorToSheet("analyzeAppointmentImage", lineUserId, err, "");
+    return { ok: false, reason: "AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+  }
+  if (!result || result.image_type !== "medical_appointment") {
+    return {
+      ok: false,
+      reason: result && result.error
+        ? "AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"
+        : "รูปนี้ไม่ใช่ใบนัดหมอ หรือ AI อ่านไม่ได้ ลองถ่ายให้เห็นวันที่และเวลาชัด ๆ หรือกรอกเอง"
+    };
+  }
+
+  var norm = normalizeAppointmentInput(result, Date.now());
+  var fields = norm.ok ? norm.appt : null;
+  var data = {
+    hospital_name: String(result.hospital_name || "").trim(),
+    patient_name: String(result.patient_name || "").trim(),
+    department: String(result.department || "").trim(),
+    queue_number: result.queue_number && result.queue_number !== "-" ? String(result.queue_number) : "",
+    note: String(result.note || "").trim(),
+    appointment_iso: fields ? fields.appointment_iso : "",
+    time_24: fields ? fields.time_24 : parseApptTime(String(result.appointment_time || ""))
+  };
+  var filled = Object.keys(data).filter(function(k) { return data[k]; });
+  return { ok: true, data: data, filledFields: filled, dateUnreadable: !fields };
+}
+
 /**
  * Client API: Deletes an appointment by row index
  */
 function deleteUserAppointment(lineUserId, rowIndex) {
   ensureUserRegistered(lineUserId);
-  return deleteAppointment(lineUserId, rowIndex);
+  deleteAppointment(lineUserId, rowIndex);
+  return getDailySummary(lineUserId);
 }

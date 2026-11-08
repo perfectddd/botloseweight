@@ -4,6 +4,30 @@
       <p>ความดันโลหิตและผลตรวจเลือด</p>
     </div>
 
+    <!-- DOCTOR APPOINTMENTS -->
+    <div class="glass-card" id="appointments-card">
+      <div class="card-head">
+        <h3 class="card-title">📅 ตารางนัดหมอ</h3>
+        <button type="button" class="btn btn--sm btn--primary" onclick="openAppointmentModal()">➕ เพิ่มนัด</button>
+      </div>
+      <label class="upload-cta" for="apt-photo-input">
+        <span class="upload-cta__icon" aria-hidden="true">📷</span>
+        <span>
+          <strong>ถ่ายรูป / อัปโหลดใบนัด</strong>
+          <small>AI อ่านวัน เวลา และสถานที่ให้ แล้วคุณตรวจทานก่อนบันทึก</small>
+        </span>
+      </label>
+      <input type="file" id="apt-photo-input" class="visually-hidden" accept="image/jpeg,image/png,image/webp,image/*" onchange="onAppointmentPhotoSelected(this)">
+
+      <div id="appt-upcoming" class="appt-list">
+        <div class="empty-message">ยังไม่มีนัดหมอที่กำลังจะมาถึง</div>
+      </div>
+      <details id="appt-past-wrap" class="appt-past is-hidden">
+        <summary id="appt-past-summary">นัดที่ผ่านมาแล้ว</summary>
+        <div id="appt-past" class="appt-list"></div>
+      </details>
+    </div>
+
     <!-- BLOOD PRESSURE -->
     <div class="glass-card">
       <div class="card-head">
