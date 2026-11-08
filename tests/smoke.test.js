@@ -1947,6 +1947,203 @@ function testDiagnosticsReportsRealGeminiStatus() {
   assert.match(output, /Model in use: gemini-3.8-flash/);
 }
 
+function testDashboardDataPathWithRealisticSheets() {
+  // getCombinedDashboardData() must work on the live spreadsheet's old schema AND after the
+  // migration, and its result must survive google.script.run (no Date objects, functions,
+  // undefined or non-finite numbers anywhere in the payload).
+  const U = "U0123456789abcdef0123456789abcdef";
+  const DAY = 86400000;
+  const t = n => new Date(Date.now() - n * DAY);
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const fmt = (d, tz, f) => {
+    const x = new Date(d.getTime() + 7 * 3600000), p = n => String(n).padStart(2, "0");
+    const map = { yyyy: x.getUTCFullYear(), yy: String(x.getUTCFullYear()).slice(2), MMM: MONTHS[x.getUTCMonth()], MM: p(x.getUTCMonth() + 1), dd: p(x.getUTCDate()), HH: p(x.getUTCHours()), mm: p(x.getUTCMinutes()) };
+    return f.replace(/yyyy|yy|MMM|MM|dd|HH|mm/g, k => map[k]);
+  };
+  const oldHeaders = {
+    Users: ["line_user_id", "display_name", "height", "target_weight", "gender", "age", "activity_level", "daily_calorie_target", "google_fit_token", "current_weight", "health_conditions", "calorie_target_mode", "created_at"],
+    FoodLogs: ["timestamp", "line_user_id", "meal_type", "food_name", "calories", "protein", "carbs", "fat", "photo_url", "sugar", "sodium", "cholesterol", "ingredients", "phosphorus", "potassium"],
+    WeightLogs: ["timestamp", "line_user_id", "weight"],
+    ExerciseLogs: ["timestamp", "line_user_id", "exercise_name", "calories_burned", "duration_minutes", "reps", "source", "photo_url"]
+  };
+  const foods = [];
+  for (let i = 0; i < 60; i++) foods.push([t(i % 20), i % 7 === 0 ? "Uother" : U, ["breakfast", "lunch", "dinner", "snack"][i % 4], "เมนู " + i, 400 + (i % 5) * 50, 20, 50, 10, "", 5, 600, 40, "ข้าว", 100, 300]);
+  function sheets(extra) {
+    return Object.assign({
+      Users: createBloodTestSheet(oldHeaders.Users, [[U, "Tester", 175, 68, "male", 30, "moderately_active", 0, "", 72.1, "ความดันสูง", "auto", t(40)]]),
+      FoodLogs: createBloodTestSheet(oldHeaders.FoodLogs, foods),
+      WeightLogs: createBloodTestSheet(oldHeaders.WeightLogs, [[t(9), U, 73], [t(1), U, 72.1]]),
+      ExerciseLogs: createBloodTestSheet(oldHeaders.ExerciseLogs, [[t(0), U, "วิ่ง", 250, 30, "", "manual", ""], [t(2), U, "สควอท", 100, "", 30, "manual", ""]])
+    }, extra || {});
+  }
+  function run(sheetMap, userId) {
+    const ctx = loadBpContext({
+      SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheetMap[n] || null }) },
+      CacheService: { getScriptCache: () => ({ get: () => null, put() {}, remove() {} }) },
+      LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+      Utilities: { formatDate: fmt, getUuid: () => "u-u-i-d" },
+      UrlFetchApp: { fetch: () => ({ getResponseCode: () => 404, getContentText: () => "" }) }
+    });
+    load("Db.js", ctx);
+    load("Code.js", ctx);
+    return ctx.getCombinedDashboardData(userId, "Tester");
+  }
+  function payloadProblems(value) {
+    const bad = [];
+    (function scan(v, p, depth) {
+      if (depth > 12) return;
+      if (Object.prototype.toString.call(v) === "[object Date]") bad.push(p + " is a Date");
+      else if (typeof v === "function") bad.push(p + " is a function");
+      else if (typeof v === "number" && !isFinite(v)) bad.push(p + " is " + v);
+      else if (typeof v === "undefined") bad.push(p + " is undefined");
+      else if (v && typeof v === "object") Object.keys(v).forEach(k => scan(v[k], p + "." + k, depth + 1));
+    })(value, "data", 0);
+    return bad;
+  }
+
+  // A: the live spreadsheet today (only the original sheets, old headers, no new sheets at all)
+  const a = run(sheets(), U);
+  assert.deepEqual(payloadProblems(a), []);
+  assert.equal(a.summary.user.currentWeight, 72.1);
+  assert.ok(a.summary.nutrition.consumed > 0, "today's food is counted");
+  assert.equal(a.summary.exerciseStats.activeDays > 0, true);
+  assert.equal(a.summary.appointments.hasAny, false);
+  assert.equal(a.summary.bloodPressure.latest, null);
+
+  // B: after initializeDatabase (new sheets and columns exist but are empty)
+  const empty = (headers) => createBloodTestSheet(headers, []);
+  const ctxH = loadBpContext();
+  load("Db.js", ctxH);
+  const migrated = sheets({
+    BloodPressureLogs: empty(ctxH.BLOOD_PRESSURE_HEADERS), DailySteps: empty(ctxH.DAILY_STEPS_HEADERS), ImportLog: empty(ctxH.IMPORT_LOG_HEADERS),
+    Appointments: empty(ctxH.APPOINTMENT_HEADERS), BloodTests: empty(["timestamp", "line_user_id", "sugar", "cholesterol", "triglycerides", "hdl", "ldl", "uric_acid", "bun", "creatinine", "test_date", "source", "fasting_hours", "hba1c", "egfr", "potassium", "phosphorus", "ast", "alt", "hemoglobin", "wbc", "platelets", "notes"])
+  });
+  assert.deepEqual(payloadProblems(run(migrated, U)), []);
+
+  // C: legacy Appointments / BloodTests rows with old headers and Sheets-converted cells
+  const legacy = sheets({
+    Appointments: createBloodTestSheet(["timestamp", "line_user_id", "patient_name", "hospital_name", "appointment_date", "appointment_time", "department", "queue_number", "note", "created_at_str", "status"],
+      [[t(3), U, "", "โรงพยาบาลน่าน", "25 พฤศจิกายน 2569", "10:30 น.", "อายุรกรรม", "-", "งดน้ำ", "x", ""]]),
+    BloodTests: createBloodTestSheet(["timestamp", "line_user_id", "sugar", "cholesterol", "triglycerides", "hdl", "ldl", "uric_acid", "bun", "creatinine", "test_date", "source", "fasting_hours"],
+      [[t(5), U, 104, 200, 150, 45, 130, 6, 14, 1, new Date("2026-11-02T00:00:00+07:00"), "manual", 10]])
+  });
+  const c = run(legacy, U);
+  assert.deepEqual(payloadProblems(c), []);
+  assert.equal(c.summary.appointments.upcoming.length + c.summary.appointments.past.length, 1);
+  assert.equal(c.summary.bloodTest.testDate, "2026-11-02");
+
+  // D: a brand-new LINE user is registered; the browser preview's mock ID and junk IDs are refused
+  const registered = [];
+  const fresh = loadBpContext({
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets()[n] || null }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put() {}, remove() {} }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    Utilities: { formatDate: fmt, getUuid: () => "u" },
+    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 404, getContentText: () => "" }) }
+  });
+  load("Db.js", fresh);
+  load("Code.js", fresh);
+  fresh.saveUser = u => { registered.push(u.line_user_id); return Object.assign({ daily_calorie_target: 2000 }, u); };
+  fresh.getLineUserProfile = () => null;
+  fresh.ensureUserRegistered("U00000000000000000000000000000abc", "ใหม่");
+  assert.equal(registered.length, 1, "a real LINE user ID is registered");
+  assert.equal(registered[0], "U00000000000000000000000000000abc");
+  assert.throws(() => fresh.ensureUserRegistered("Umockeduser1234567890abcdef", "x"), /Invalid LINE user ID/);
+  assert.throws(() => fresh.ensureUserRegistered("<script>", "x"), /Invalid LINE user ID/);
+  assert.throws(() => fresh.getDailySummary("Umockeduser1234567890abcdef"), /Invalid LINE user ID/);
+  assert.equal(registered.indexOf("Umockeduser1234567890abcdef"), -1, "no mock user was written to the sheet");
+}
+
+function testDashboardShowsLoadErrorsAndNeverRegistersMockUser() {
+  const src = fs.readFileSync(path.join(root, "AppScript.html"), "utf8");
+  function body(name) {
+    const i = src.indexOf("function " + name + "(");
+    assert.ok(i >= 0, name + " exists");
+    return src.slice(i, src.indexOf("\n    }\n", i));
+  }
+  // The first-load skeleton hides #loading-text; every error path must lift it or the user sees
+  // an endless skeleton instead of the message.
+  assert.match(body("showError"), /classList\.remove\("is-initial"\)/);
+  assert.match(src.slice(src.indexOf("initTimeout = setTimeout"), src.indexOf("}, 15000)")), /classList\.remove\("is-initial"\)/);
+  // On the deployed web app (google.script.run exists) a missing user ID shows instructions, not a mock user
+  const fb = body("fallbackToMock");
+  assert.ok(fb.indexOf("google.script.run") >= 0 && fb.indexOf("showError(") >= 0 && fb.indexOf("showError(") < fb.indexOf("Umockeduser"), "deployed pages must bail out before the mock user is created");
+}
+
+function testDashboardPayloadSurvivesDateCellsFromSheets() {
+  // Regression for "the dashboard stays on the skeleton": google.script.run returns null when the
+  // result contains a Date. Sheets converts typed values ("12/5", "09:00", "1-2") into Date cells
+  // and several of those raw cells are passed straight through to the page.
+  const U = "U0123456789abcdef0123456789abcdef";
+  const D = new Date("2026-05-12T00:00:00+07:00");   // what Sheets makes of the text "12/5"
+  const T = new Date("1899-12-30T02:15:00Z");        // what Sheets makes of the text "09:00"
+  const now = Date.now();
+  const sheets = {
+    Users: createBloodTestSheet(["line_user_id", "display_name", "height", "target_weight", "gender", "age", "activity_level", "daily_calorie_target", "current_weight", "health_conditions", "calorie_target_mode", "created_at"],
+      [[U, "Tester", 175, 68, "male", 30, "moderately_active", 0, 72, "", "auto", D]]),
+    FoodLogs: createBloodTestSheet(["timestamp", "line_user_id", "meal_type", "food_name", "calories", "protein", "carbs", "fat", "photo_url", "sugar", "sodium", "cholesterol", "ingredients", "phosphorus", "potassium"],
+      [[new Date(now - 3600000), U, "lunch", D, 500, 20, 50, 10, D, 5, 600, 40, D, 100, 300]]),
+    WeightLogs: createBloodTestSheet(["timestamp", "line_user_id", "weight"], [[new Date(now - 86400000), U, 72]]),
+    ExerciseLogs: createBloodTestSheet(["timestamp", "line_user_id", "exercise_name", "calories_burned", "duration_minutes", "reps", "source", "photo_url"],
+      [[new Date(now - 3600000), U, D, 200, T, D, D, D]]),
+    Appointments: createBloodTestSheet(["timestamp", "line_user_id", "patient_name", "hospital_name", "appointment_date", "appointment_time", "department", "queue_number", "note", "created_at_str", "status"],
+      [[new Date(now - 86400000), U, D, D, "25 พฤศจิกายน 2569", T, D, D, D, D, ""]]),
+    BloodTests: createBloodTestSheet(["timestamp", "line_user_id", "sugar", "test_date", "source", "fasting_hours", "notes"],
+      [[new Date(now - 86400000), U, 104, D, D, T, D]])
+  };
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const ctx = loadBpContext({
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put() {}, remove() {} }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    Utilities: {
+      getUuid: () => "u",
+      formatDate: (d, tz, f) => {
+        const x = new Date(d.getTime() + 7 * 3600000), p = n => String(n).padStart(2, "0");
+        const map = { yyyy: x.getUTCFullYear(), yy: String(x.getUTCFullYear()).slice(2), MMM: MONTHS[x.getUTCMonth()], MM: p(x.getUTCMonth() + 1), dd: p(x.getUTCDate()), HH: p(x.getUTCHours()), mm: p(x.getUTCMinutes()) };
+        return f.replace(/yyyy|yy|MMM|MM|dd|HH|mm/g, k => map[k]);
+      }
+    },
+    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 404, getContentText: () => "" }) }
+  });
+  load("Db.js", ctx);
+  load("Code.js", ctx);
+
+  const data = ctx.getCombinedDashboardData(U, "Tester");
+  const problems = [];
+  (function scan(v, p, depth) {
+    if (depth > 14) return;
+    if (Object.prototype.toString.call(v) === "[object Date]") problems.push(p + " is a Date");
+    else if (typeof v === "function") problems.push(p + " is a function");
+    else if (typeof v === "undefined") problems.push(p + " is undefined");
+    else if (typeof v === "number" && !isFinite(v)) problems.push(p + " is " + v);
+    else if (v && typeof v === "object") Object.keys(v).forEach(k => scan(v[k], p + "." + k, depth + 1));
+  })(data, "data", 0);
+  assert.deepEqual(problems, [], "nothing the page cannot receive");
+  assert.doesNotThrow(() => JSON.stringify(data));
+  assert.ok(data.summary.user.displayName, "the dashboard still gets its data");
+  assert.equal(typeof data.summary.foodList[0].name, "string", "a Date food name became text");
+
+  // The helper itself
+  const safe = ctx.makeClientSafe_({ d: new Date("2026-05-12T05:30:00Z"), bad: new Date("x"), n: NaN, i: Infinity, u: undefined, f() {}, nested: [{ x: new Date("2026-01-01T00:00:00Z") }, null, 3] });
+  assert.equal(safe.d, "2026-05-12 12:30", "shown in Thai time");
+  assert.equal(safe.bad, "");
+  assert.equal(safe.n, 0);
+  assert.equal(safe.i, 0);
+  assert.equal(safe.u, null);
+  assert.equal("f" in safe, false);
+  assert.equal(safe.nested[0].x, "2026-01-01 07:00");
+  assert.equal(safe.nested[1], null);
+  assert.equal(safe.nested[2], 3);
+}
+
+function testDashboardRejectsNullServerResult() {
+  const src = fs.readFileSync(path.join(root, "AppScript.html"), "utf8");
+  const handler = src.slice(src.indexOf(".withSuccessHandler(function(data) {"), src.indexOf(".getCombinedDashboardData(userId, displayName)"));
+  assert.ok(handler.indexOf("!data || !data.summary") >= 0 && handler.indexOf("!data || !data.summary") < handler.indexOf("JSON.stringify(data.summary)"),
+    "a null result (what google.script.run gives for non-serialisable data) must be reported before data.summary is read");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -2000,6 +2197,10 @@ testChatRoutingWithRealisticMessages();
 testGeminiModelSelection();
 testGeminiOutageDoesNotLogInventedFood();
 testDiagnosticsReportsRealGeminiStatus();
-console.log("Smoke tests passed (53/53)");
+testDashboardDataPathWithRealisticSheets();
+testDashboardShowsLoadErrorsAndNeverRegistersMockUser();
+testDashboardPayloadSurvivesDateCellsFromSheets();
+testDashboardRejectsNullServerResult();
+console.log("Smoke tests passed (57/57)");
 
 

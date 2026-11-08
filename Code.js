@@ -186,6 +186,9 @@ function doPost(e) {
 function ensureUserRegistered(lineUserId, defaultDisplayName) {
   var user = getUser(lineUserId);
   if (!user) {
+    if (!isLineUserId(lineUserId)) {
+      throw new Error("Invalid LINE user ID. Open the dashboard from the link the bot sends in LINE.");
+    }
     var displayName = defaultDisplayName || "ผู้ใช้ใหม่";
     if (!defaultDisplayName) {
       var profile = getLineUserProfile(lineUserId);
@@ -942,10 +945,10 @@ function getCombinedDashboardData(lineUserId, displayName) {
   ensureUserRegistered(lineUserId, displayName);
   var summary = getDailySummary(lineUserId);
   var routines = getRoutines(lineUserId);
-  return {
+  return makeClientSafe_({
     summary: summary,
     routines: routines
-  };
+  });
 }
 
 /**

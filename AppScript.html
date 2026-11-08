@@ -22,6 +22,7 @@
       initTimeout = setTimeout(function() {
         var loadingText = document.getElementById("loading-text");
         if (loadingText) {
+          document.getElementById("loading-screen").classList.remove("is-initial");
           loadingText.innerHTML = 
             `<span style="color: var(--color-danger); font-weight:bold;">เชื่อมต่อระบบล่าช้า...</span><br><br>` +
             `<button onclick="fallbackToMock()" style="background:linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%);color:white;border:none;padding:10px 20px;border-radius:12px;font-size:13px;font-weight:600;margin-top:10px;cursor:pointer;box-shadow:0 4px 10px rgba(29,78,216,0.3);">` +
@@ -132,6 +133,12 @@
 
     function fallbackToMock() {
       clearTimeout(initTimeout); // Clear stuck detection timeout
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        // Deployed web app: a missing user ID must not become a made-up user in the spreadsheet
+        showError("ไม่พบรหัสผู้ใช้ LINE จึงยังโหลดข้อมูลของคุณไม่ได้<br><br>" +
+          "กรุณาเปิดแดชบอร์ดจากลิงก์ที่บอทส่งให้ (พิมพ์ <strong>แดชบอร์ด</strong> ในแชต LINE)");
+        return;
+      }
       currentUserId = "Umockeduser1234567890abcdef";
       console.log("Fallen back to Mock User:", currentUserId);
       document.getElementById("loading-text").innerText = "จำลองโหมดเปิดในเบราว์เซอร์...";
@@ -139,6 +146,10 @@
     }
 
     function showError(msg) {
+      // The first-load skeleton hides the message area; lift it so the user sees what went wrong
+      document.getElementById("loading-screen").classList.remove("is-initial");
+      var spinner = document.querySelector("#loading-screen .spinner");
+      if (spinner) spinner.style.display = "none";
       document.getElementById("loading-text").innerHTML = `<span style="color: var(--color-danger);">${msg}</span>`;
     }
 
@@ -155,6 +166,14 @@
         console.log("Executing google.script.run.getCombinedDashboardData server-side...");
         google.script.run
           .withSuccessHandler(function(data) {
+            if (!data || !data.summary) {
+              // google.script.run gives null when the server result cannot be serialised
+              clearTimeout(initTimeout);
+              console.error("Server returned an empty result", data);
+              showError("เซิร์ฟเวอร์ส่งข้อมูลกลับมาในรูปแบบที่อ่านไม่ได้ (ผลลัพธ์ว่าง)<br><br>" +
+                "กรุณาแจ้งผู้ดูแลระบบ และดูรายละเอียดในชีต DebugLogs");
+              return;
+            }
             console.log("Successfully fetched data from Sheets. Rendering dashboard...");
             console.log("data.summary:", JSON.stringify(data.summary));
             console.log("data.routines:", JSON.stringify(data.routines));

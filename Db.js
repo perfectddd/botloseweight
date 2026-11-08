@@ -63,6 +63,45 @@ function getSpreadsheet() {
   throw new Error("Cannot access spreadsheet. Please bind the script to a sheet or set SPREADSHEET_ID in Script Properties.");
 }
 
+/**
+ * google.script.run silently hands the page `null` when the value a server function returns
+ * contains a Date (or a function). Sheets turns many typed values into Date cells (a queue
+ * number like "12/5", a time like "09:00", ...), and raw cell values are passed through to the
+ * dashboard, so every payload for the page goes through this first: Dates become text,
+ * non-finite numbers become 0, undefined becomes null.
+ */
+function makeClientSafe_(value, depth) {
+  depth = depth || 0;
+  if (value === null || value === undefined) return null;
+  if (Object.prototype.toString.call(value) === "[object Date]") {
+    if (isNaN(value.getTime())) return "";
+    try {
+      return Utilities.formatDate(value, "GMT+7", "yyyy-MM-dd HH:mm");
+    } catch (e) {
+      return value.toISOString();
+    }
+  }
+  if (typeof value === "number") return isFinite(value) ? value : 0;
+  if (typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "function" || depth > 25) return null;
+  if (Array.isArray(value)) {
+    return value.map(function(item) { return makeClientSafe_(item, depth + 1); });
+  }
+  if (typeof value === "object") {
+    var out = {};
+    Object.keys(value).forEach(function(key) {
+      if (typeof value[key] !== "function") out[key] = makeClientSafe_(value[key], depth + 1);
+    });
+    return out;
+  }
+  return String(value);
+}
+
+/** LINE user IDs are "U" followed by 32 hex characters. */
+function isLineUserId(userId) {
+  return /^U[0-9a-f]{32}$/i.test(String(userId || ""));
+}
+
 function sanitizeUserId(userId) {
   if (!userId) return "";
   return String(userId).replace(/^["']|["']$/g, "").trim();
@@ -806,7 +845,12 @@ function getDailySummary(lineUserId) {
   if (!lineUserId) {
     throw new Error("LINE user ID is missing. Open the dashboard from LINE LIFF or provide a valid userId.");
   }
-  var user = getUser(lineUserId) || saveUser({ line_user_id: lineUserId });
+  var user = getUser(lineUserId);
+  if (!user) {
+    // Never create a user from an arbitrary string (e.g. the browser preview's mock ID)
+    if (!isLineUserId(lineUserId)) throw new Error("Invalid LINE user ID. Open the dashboard from the link the bot sends in LINE.");
+    user = saveUser({ line_user_id: lineUserId });
+  }
   if (!user) {
     throw new Error("Unable to create or load the user profile for this LINE user ID.");
   }
@@ -931,7 +975,7 @@ function getDailySummary(lineUserId) {
   var exerciseStats = summarizeExercise(getExerciseHistory(lineUserId), Date.now());
   var nutritionTargets = getNutritionTargets(user, bloodTest, target, bloodPressure);
   
-  return {
+  return makeClientSafe_({
     user: {
       displayName: user.display_name || "User",
       height: user.height || 0,
@@ -976,7 +1020,7 @@ function getDailySummary(lineUserId) {
     exerciseStats: exerciseStats,
     steps: getDailyStepsOverview(lineUserId, Date.now()),
     appointments: buildAppointmentSchedule(getAppointments(lineUserId), Date.now())
-  };
+  });
 }
 
 /**
