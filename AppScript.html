@@ -212,6 +212,7 @@
               { weight: 72.5, date: "08 Jun" }
             ],
             bloodPressure: buildMockBloodPressure(),
+            steps: { today: 6240, avg7: 7580, daysWithData: 6 },
             exerciseStats: (function() { mockExerciseLogs = buildMockExerciseLogs(); return summarizeExercise(mockExerciseLogs, Date.now()); })(),
             bloodTestHistory: buildMockLabHistory(),
             calorieHistory: [
@@ -432,7 +433,8 @@
         renderBloodSummary(data.bloodTest);
         renderHomeTiles(data);
         renderBloodPressure(data.bloodPressure);
-        renderExerciseStats(data.exerciseStats);
+        renderExerciseStats(data.exerciseStats, data.steps);
+        document.getElementById("weeklySummary").checked = !data.user || data.user.weeklySummary !== false;
 
         // Render Lists
         renderLists();
@@ -446,6 +448,7 @@
         setTimeout(function() {
           document.getElementById("loading-screen").style.display = "none";
           document.getElementById("app-content").classList.add("ready");
+          document.getElementById("loading-screen").classList.remove("is-initial");
         }, 400);
       } catch (err) {
         console.error("renderDashboard error", err);
@@ -459,8 +462,17 @@
     var mockExerciseLogs = [];
     var EXERCISE_TYPE_COLORS = { cardio: "#0F766E", strength: "#6366F1", flexibility: "#F59E0B", sport: "#F97316" };
 
-    function renderExerciseStats(stats) {
+    function renderExerciseStats(stats, steps) {
       if (!stats) return;
+      var stepsEl = document.getElementById("week-steps");
+      if (stepsEl) {
+        if (steps && (steps.today > 0 || steps.avg7 > 0)) {
+          stepsEl.textContent = "👣 ก้าวเดินวันนี้ " + steps.today.toLocaleString() + " · เฉลี่ย 7 วัน " + steps.avg7.toLocaleString() + " ก้าว/วัน";
+          stepsEl.style.display = "block";
+        } else {
+          stepsEl.style.display = "none";
+        }
+      }
       function setText(id, text) {
         var el = document.getElementById(id);
         if (el) el.textContent = text;
@@ -1333,6 +1345,35 @@
       }
     }
 
+    // Quick add sheet: one entry point for every log type
+    function toggleQuickAdd(show) {
+      document.getElementById("quick-add-sheet").classList.toggle("active", show);
+      document.getElementById("quick-fab").setAttribute("aria-expanded", show ? "true" : "false");
+    }
+
+    function quickAdd(kind) {
+      toggleQuickAdd(false);
+      if (kind === "meal") { showPage("food"); toggleCustomMealModal(true); }
+      else if (kind === "bp") { showPage("health"); openBloodPressureModal(); }
+      else if (kind === "weight") { showPage("exercise"); toggleAddWeightModal(true); }
+      else if (kind === "exercise") { showPage("exercise"); toggleAddExerciseModal(true); }
+      else if (kind === "lab") { showPage("health"); openNewBloodTestEntry(); }
+      else if (kind === "labphoto") {
+        showPage("health");
+        document.getElementById("bt-photo-input").click();
+      }
+    }
+
+    // Chart.js reads text/grid colours from these defaults; follow the phone's theme.
+    function applyChartTheme() {
+      if (typeof Chart === "undefined") return;
+      var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches &&
+        document.documentElement.getAttribute("data-theme") !== "light";
+      Chart.defaults.color = dark ? "#94A3B8" : "#64748B";
+      Chart.defaults.borderColor = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
+    }
+    applyChartTheme();
+
     // 6. Page router (bottom nav: home / food / health / exercise / profile)
     var PAGES = ["home", "food", "health", "exercise", "profile"];
     var currentPage = "home";
@@ -1341,6 +1382,10 @@
       page = String(page || "").replace(/^["']|["']$/g, "").trim().toLowerCase();
       return PAGES.indexOf(page) >= 0 ? page : "home";
     }
+
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape") toggleQuickAdd(false);
+    });
 
     function showPage(page, options) {
       page = normalizePage(page);
@@ -1499,6 +1544,25 @@
       }
     }
 
+    function sendWeeklySummaryNowClick() {
+      if (!confirm("ส่งสรุปสัปดาห์นี้ไปที่แชต LINE ตอนนี้? (ใช้โควตาข้อความ 1 ข้อความ)")) return;
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        showLoadingOverlay("กำลังสร้างสรุปสัปดาห์...");
+        google.script.run
+          .withSuccessHandler(function(res) {
+            hideLoadingOverlay();
+            alert(res && res.ok ? "ส่งสรุปไปที่แชต LINE แล้ว" : ((res && res.reason) || "ส่งไม่สำเร็จ"));
+          })
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            alert("ส่งไม่สำเร็จ: " + (err && err.message ? err.message : err));
+          })
+          .sendWeeklySummaryNow(currentUserId);
+      } else {
+        alert("โหมดจำลอง: บนระบบจริงสรุปจะถูกส่งเข้าแชต LINE");
+      }
+    }
+
     // 7. Settings now live on the profile page
     function toggleModal(show) {
       if (show) showPage("profile");
@@ -1515,7 +1579,8 @@
         targetWeight: document.getElementById("targetWeight").value,
           activityLevel: document.getElementById("activityLevel").value,
           dailyCalorieTarget: document.getElementById("dailyCalorieTarget").value,
-          healthConditions: document.getElementById("healthConditions").value
+          healthConditions: document.getElementById("healthConditions").value,
+          weeklySummary: document.getElementById("weeklySummary").checked
       };
 
       document.getElementById("loading-screen").style.display = "flex";
@@ -1995,7 +2060,7 @@
       div.innerHTML = `
         <div style="position: relative; flex: 1; min-width: 100px;">
           <input type="text" class="form-control builder-ex-name" required placeholder="ชื่อกิจกรรม/ค้นหา..." style="font-size: 12px; padding: 8px; width: 100%;" value="${name}" oninput="onBuilderNameInput(this)" autocomplete="off">
-          <div class="builder-suggestions" style="position: absolute; width: 100%; max-height: 150px; overflow-y: auto; background: white; border: 1px solid #E2E8F0; border-radius: 8px; z-index: 100; box-shadow: 0 4px 12px rgba(0,0,0,0.1); display: none; margin-top: 4px;"></div>
+          <div class="builder-suggestions builder-suggestions-box" style="display: none;"></div>
         </div>
         <input type="number" class="form-control builder-ex-dur" required min="1" max="500" placeholder="ค่าป้อน" style="font-size: 12px; padding: 8px; width: 70px;" oninput="onBuilderDurInput(this)" value="${val}">
         <select class="form-control builder-ex-unit" style="font-size: 11px; padding: 4px; width: 65px; flex: none;" onchange="onBuilderDurInput(this)">
@@ -3022,7 +3087,7 @@
             <div style="font-size: 12px; font-weight: 600; color: var(--color-teal); margin-bottom: 8px; display: flex; align-items: center; gap: 4px;">
               <span>🎬 วิธีการฝึกท่า: ${capitalizeWords(ex.name)}</span>
             </div>
-            <div style="text-align: center; margin-bottom: 12px; background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 12px; padding: 10px; display: flex; justify-content: center; align-items: center; min-height: 150px; overflow: hidden; position: relative;">
+            <div class="exercise-preview-box">
               <img src="${gifUrl}" style="max-height: 160px; max-width: 100%; border-radius: 8px; object-fit: contain;" onerror="this.onerror=null; this.src='https://placehold.co/160x160?text=No+Animation';" />
             </div>
             <div style="background: rgba(20, 184, 166, 0.04); border: 1px solid rgba(20, 184, 166, 0.1); border-radius: 8px; padding: 8px; display: flex; justify-content: space-around; margin-bottom: 12px; font-size: 11px;">
@@ -3041,7 +3106,7 @@
                 <span style="font-weight: 600; color: var(--color-teal-dark);">${capitalizeWords(ex.level)}</span>
               </div>
             </div>
-            <div style="max-height: 120px; overflow-y: auto; background: #FAFAFA; border: 1px solid #E2E8F0; padding: 10px; border-radius: 8px; box-shadow: inset 0 1px 2px rgba(0,0,0,0.02);">
+            <div class="scroll-box">
               <div style="font-weight: bold; font-size: 11px; margin-bottom: 6px; color: var(--text-primary);">ขั้นตอนการปฏิบัติ (Instructions)</div>
               ${instructionsHtml}
             </div>

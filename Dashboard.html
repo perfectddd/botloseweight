@@ -1,12 +1,13 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
+  <meta name="color-scheme" content="light dark">
   <meta charset="UTF-8">
   <title>LINE Food Tracker Dashboard</title>
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
   <!-- Chart.js (version pinned so a new release cannot break the dashboard) -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <!-- LIFF SDK (Embedded locally to bypass DNS blocks and AdBlockers) -->
@@ -21,7 +22,17 @@
 <body>
 
   <!-- LOADING OVERLAY -->
-  <div id="loading-screen">
+  <div id="loading-screen" class="is-initial">
+    <div class="skeleton-wrap" aria-hidden="true">
+      <div class="skeleton skeleton--header"></div>
+      <div class="skeleton skeleton--card"></div>
+      <div class="skeleton-grid">
+        <div class="skeleton skeleton--tile"></div>
+        <div class="skeleton skeleton--tile"></div>
+        <div class="skeleton skeleton--tile"></div>
+        <div class="skeleton skeleton--tile"></div>
+      </div>
+    </div>
     <div class="spinner"></div>
     <div class="text-muted text-md" id="loading-text">กำลังโหลดข้อมูลสุขภาพ...</div>
   </div>
@@ -61,6 +72,24 @@
   </main>
 
   <?!= include("BottomNav"); ?>
+
+  <!-- QUICK ADD: one button for every log type -->
+  <button type="button" class="quick-fab" id="quick-fab" onclick="toggleQuickAdd(true)" aria-label="บันทึกด่วน" aria-haspopup="dialog">＋</button>
+  <div class="sheet-overlay" id="quick-add-sheet" onclick="if (event.target === this) toggleQuickAdd(false)">
+    <div class="sheet" role="dialog" aria-label="บันทึกด่วน">
+      <div class="sheet__handle" aria-hidden="true"></div>
+      <h3 class="sheet__title">บันทึกอะไรดี?</h3>
+      <div class="sheet__grid">
+        <button type="button" class="sheet-action" onclick="quickAdd('meal')"><span aria-hidden="true">🍲</span>เมนูทำเอง</button>
+        <button type="button" class="sheet-action" onclick="quickAdd('bp')"><span aria-hidden="true">❤️</span>ความดัน</button>
+        <button type="button" class="sheet-action" onclick="quickAdd('weight')"><span aria-hidden="true">⚖️</span>น้ำหนัก</button>
+        <button type="button" class="sheet-action" onclick="quickAdd('exercise')"><span aria-hidden="true">🏃</span>ออกกำลังกาย</button>
+        <button type="button" class="sheet-action" onclick="quickAdd('labphoto')"><span aria-hidden="true">📷</span>รูปผลเลือด</button>
+        <button type="button" class="sheet-action" onclick="quickAdd('lab')"><span aria-hidden="true">🩸</span>กรอกผลเลือด</button>
+      </div>
+      <p class="text-muted text-xs mt-3">อาหารปกติส่งรูปหรือพิมพ์ชื่อเมนูในแชต LINE ได้เลย</p>
+    </div>
+  </div>
 
   <?!= include("Modals"); ?>
 

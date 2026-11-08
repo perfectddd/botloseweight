@@ -52,6 +52,17 @@
           <span class="form-hint">*หากปล่อยว่าง ระบบจะคำนวณจาก TDEE - 500 kcal สำหรับลดน้ำหนัก</span>
         </div>
 
+        <div class="form-group">
+          <label class="switch-row" for="weeklySummary">
+            <span>
+              <strong>สรุปรายสัปดาห์ทาง LINE</strong>
+              <small>ส่งทุกวันอาทิตย์ช่วงเย็น ใช้โควตาข้อความประมาณ 4-5 ข้อความต่อเดือน</small>
+            </span>
+            <input type="checkbox" id="weeklySummary" class="switch">
+          </label>
+          <button type="button" class="btn btn--outline btn--block mt-3" onclick="sendWeeklySummaryNowClick()">📊 ส่งสรุปสัปดาห์นี้ให้ฉันตอนนี้</button>
+        </div>
+
         <button type="submit" class="submit-btn">💾 บันทึกการตั้งค่า</button>
       </form>
     </div>

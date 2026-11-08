@@ -14,6 +14,12 @@ var EXERCISE_EXTRA_HEADERS = [
   "avg_heart_rate", "steps", "met", "notes"
 ];
 
+/** Daily step totals imported from the phone (one row per user, day and source). */
+var DAILY_STEPS_HEADERS = ["timestamp", "line_user_id", "day_index", "date", "steps", "source"];
+
+/** Keys of items already imported from the phone, so retries never create duplicates. */
+var IMPORT_LOG_HEADERS = ["timestamp", "line_user_id", "key", "type", "source"];
+
 var BLOOD_PRESSURE_HEADERS = [
   "timestamp", "line_user_id", "measured_at", "systolic", "diastolic", "pulse",
   "period", "arm", "position", "irregular_heartbeat", "source", "note"
@@ -51,7 +57,8 @@ function initializeDatabase() {
     "Users": [
       "line_user_id", "display_name", "height", "target_weight", 
       "gender", "age", "activity_level", "daily_calorie_target", 
-      "google_fit_token", "current_weight", "health_conditions", "calorie_target_mode", "created_at"
+      "google_fit_token", "current_weight", "health_conditions", "calorie_target_mode", "created_at",
+      "weekly_summary"
     ],
     "FoodLogs": [
       "timestamp", "line_user_id", "meal_type", "food_name", 
@@ -81,7 +88,9 @@ function initializeDatabase() {
       "appointment_date", "appointment_time", "department", "queue_number",
       "note", "created_at_str", "status"
     ],
-    "BloodPressureLogs": BLOOD_PRESSURE_HEADERS
+    "BloodPressureLogs": BLOOD_PRESSURE_HEADERS,
+    "DailySteps": DAILY_STEPS_HEADERS,
+    "ImportLog": IMPORT_LOG_HEADERS
   };
 
   for (var sheetName in sheetsConfig) {
@@ -208,6 +217,11 @@ function updateDatabaseSchema() {
           usersSheet.getRange(1, targetModeCol, 1, 1).setValues([["calorie_target_mode"]]).setFontWeight("bold");
           delete _sheetDataCache["Users"];
         }
+        headers = usersSheet.getRange(1, 1, 1, usersSheet.getLastColumn()).getValues()[0];
+        if (headers.indexOf("weekly_summary") === -1) {
+          usersSheet.getRange(1, usersSheet.getLastColumn() + 1, 1, 1).setValues([["weekly_summary"]]).setFontWeight("bold");
+          delete _sheetDataCache["Users"];
+        }
       }
     }
 
@@ -237,13 +251,15 @@ function updateDatabaseSchema() {
       appointmentsSheet.setFrozenRows(1);
     }
 
-    // Ensure BloodPressureLogs sheet exists
-    if (!ss.getSheetByName("BloodPressureLogs")) {
-      var bpSheet = ss.insertSheet("BloodPressureLogs");
-      bpSheet.appendRow(BLOOD_PRESSURE_HEADERS);
-      bpSheet.getRange(1, 1, 1, BLOOD_PRESSURE_HEADERS.length).setFontWeight("bold");
-      bpSheet.setFrozenRows(1);
-    }
+    // Ensure the phase 1 and phase 5 sheets exist
+    [["BloodPressureLogs", BLOOD_PRESSURE_HEADERS], ["DailySteps", DAILY_STEPS_HEADERS], ["ImportLog", IMPORT_LOG_HEADERS]].forEach(function(def) {
+      if (!ss.getSheetByName(def[0])) {
+        var extraSheet = ss.insertSheet(def[0]);
+        extraSheet.appendRow(def[1]);
+        extraSheet.getRange(1, 1, 1, def[1].length).setFontWeight("bold");
+        extraSheet.setFrozenRows(1);
+      }
+    });
   } catch (err) {
     Logger.log("Failed to update database schema: " + err.message);
   }
@@ -469,12 +485,13 @@ function logFood(lineUserId, mealType, foodName, calories, protein, carbs, fat, 
 /**
  * Logs a weight reading
  */
-function logWeight(lineUserId, weight) {
+function logWeight(lineUserId, weight, measuredAt) {
   lineUserId = sanitizeUserId(lineUserId);
   var parsedWeight = parseFloat(weight);
   if (!lineUserId || !isFinite(parsedWeight) || parsedWeight <= 0) {
     throw new Error("Invalid user ID or weight value.");
   }
+  var isLatestReading = true;
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
@@ -482,9 +499,21 @@ function logWeight(lineUserId, weight) {
     var sheet = ss.getSheetByName("WeightLogs");
     if (!sheet) initializeDatabase();
     sheet = ss.getSheetByName("WeightLogs");
-    
+
+    var when = measuredAt ? parseSafeDate(measuredAt) : null;
+    if (when && when.getTime() > Date.now() + 5 * 60 * 1000) when = null;
+    if (when) {
+      // An older reading (e.g. imported late) must not replace the current profile weight
+      var existing = getSheetDataAsJson("WeightLogs");
+      for (var w = 0; w < existing.length; w++) {
+        if (sanitizeUserId(existing[w].line_user_id) !== lineUserId) continue;
+        var existingTime = parseSafeDate(existing[w].timestamp);
+        if (existingTime && existingTime.getTime() > when.getTime()) isLatestReading = false;
+      }
+    }
+
     sheet.appendRow([
-      new Date(),
+      when || new Date(),
       lineUserId,
       parsedWeight
     ]);
@@ -492,6 +521,7 @@ function logWeight(lineUserId, weight) {
   } finally {
     lock.releaseLock();
   }
+  if (!isLatestReading) return true;
 
   // saveUser obtains the same script lock, so update the profile only after
   // releasing the WeightLogs lock to avoid a non-reentrant lock timeout.
@@ -527,7 +557,7 @@ function logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, 
     var dataRow = new Array(headers.length).fill("");
     
     var record = {
-      "timestamp": new Date(),
+      "timestamp": parseSafeDate(extra.timestamp) || new Date(),
       "line_user_id": lineUserId,
       "exercise_name": exerciseName,
       "calories_burned": Math.round(caloriesBurned || 0),
@@ -887,6 +917,7 @@ function getDailySummary(lineUserId) {
       age: user.age || 0,
       activityLevel: user.activity_level || "sedentary"
       ,healthConditions: user.health_conditions || ""
+      ,weeklySummary: String(user.weekly_summary || "").toLowerCase() !== "off"
     },
     nutrition: {
       consumed: Math.round(consumed),
@@ -915,7 +946,8 @@ function getDailySummary(lineUserId) {
     bloodTest: bloodTest,
     bloodTestHistory: bloodTestHistory,
     bloodPressure: bloodPressure,
-    exerciseStats: exerciseStats
+    exerciseStats: exerciseStats,
+    steps: getDailyStepsOverview(lineUserId, Date.now())
   };
 }
 
@@ -1508,4 +1540,101 @@ function getBloodPressureOverview(lineUserId) {
 
 function deleteBloodPressure(lineUserId, rowIndex) {
   return deleteLogEntry("BloodPressureLogs", rowIndex, lineUserId);
+}
+
+/* ---------- Phase 5: phone import (steps, de-duplication) ---------- */
+
+/** Inserts or replaces the step total for one user, Thai day and source. */
+function upsertDailySteps(lineUserId, dayIndex, steps, source) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var count = Math.round(parseFloat(steps));
+  if (!lineUserId || !isFinite(dayIndex) || !isFinite(count) || count < 0 || count > 200000) {
+    throw new Error("Invalid step data");
+  }
+  source = String(source || "health_connect").substring(0, 30);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    updateDatabaseSchema();
+    var sheet = getSpreadsheet().getSheetByName("DailySteps");
+    var rows = getSheetDataAsJson("DailySteps");
+    var dateText = Utilities.formatDate(new Date(dayIndex * 86400000), "UTC", "yyyy-MM-dd");
+    var rowValues = [new Date(), lineUserId, dayIndex, dateText, count, source];
+    var existingRow = 0;
+    for (var i = 0; i < rows.length; i++) {
+      if (sanitizeUserId(rows[i].line_user_id) === lineUserId && Number(rows[i].day_index) === dayIndex && rows[i].source === source) {
+        existingRow = rows[i]._rowIndex;
+        break;
+      }
+    }
+    if (existingRow) sheet.getRange(existingRow, 1, 1, rowValues.length).setValues([rowValues]);
+    else sheet.appendRow(rowValues);
+    delete _sheetDataCache["DailySteps"];
+  } finally {
+    lock.releaseLock();
+  }
+  return true;
+}
+
+/** Step totals per Thai day for a user (the larger value wins when two sources overlap). */
+function getDailySteps(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var rows = getSheetDataAsJson("DailySteps");
+  var byDay = {};
+  for (var i = 0; i < rows.length; i++) {
+    if (sanitizeUserId(rows[i].line_user_id) !== lineUserId) continue;
+    var day = Number(rows[i].day_index);
+    var steps = parseFloat(rows[i].steps) || 0;
+    if (!isFinite(day) || steps <= 0) continue;
+    if (!byDay[day] || steps > byDay[day]) byDay[day] = steps;
+  }
+  return Object.keys(byDay).map(function(d) { return { dayIndex: Number(d), steps: byDay[d] }; })
+    .sort(function(a, b) { return a.dayIndex - b.dayIndex; });
+}
+
+/** Today's steps and the average over the last 7 days that have data. */
+function getDailyStepsOverview(lineUserId, nowMs) {
+  var today = exerciseDayIndex(nowMs || Date.now());
+  var recent = getDailySteps(lineUserId).filter(function(d) { return d.dayIndex > today - 7 && d.dayIndex <= today; });
+  var todaySteps = 0;
+  var total = 0;
+  recent.forEach(function(d) {
+    total += d.steps;
+    if (d.dayIndex === today) todaySteps = d.steps;
+  });
+  return {
+    today: Math.round(todaySteps),
+    avg7: recent.length ? Math.round(total / recent.length) : 0,
+    daysWithData: recent.length
+  };
+}
+
+/** Set of de-duplication keys already imported for this user. */
+function getImportedKeySet(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var rows = getSheetDataAsJson("ImportLog");
+  var set = {};
+  for (var i = 0; i < rows.length; i++) {
+    if (sanitizeUserId(rows[i].line_user_id) === lineUserId && rows[i].key) set[String(rows[i].key)] = true;
+  }
+  return set;
+}
+
+/** Remembers imported item keys. entries: [{key, type, source}] */
+function recordImportedKeys(lineUserId, entries) {
+  lineUserId = sanitizeUserId(lineUserId);
+  if (!entries || !entries.length) return 0;
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    updateDatabaseSchema();
+    var sheet = getSpreadsheet().getSheetByName("ImportLog");
+    var now = new Date();
+    var rows = entries.map(function(e) { return [now, lineUserId, String(e.key).substring(0, 200), e.type || "", e.source || ""]; });
+    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, IMPORT_LOG_HEADERS.length).setValues(rows);
+    delete _sheetDataCache["ImportLog"];
+  } finally {
+    lock.releaseLock();
+  }
+  return entries.length;
 }

@@ -496,3 +496,36 @@ function callGeminiChat(userMessage, chatHistory, summaryContext) {
     return "ขออภัยด้วยค่ะ โค้ชบอทไม่สามารถตอบคำถามได้ในขณะนี้ กรุณาลองใหม่อีกครั้งนะคะ";
   }
 }
+
+/**
+ * Weekly summary: one or two warm Thai sentences about the coming week.
+ * Returns "" when the AI gives nothing usable (the caller falls back to rule-based tips).
+ */
+function generateWeeklyAdvice(summary) {
+  var facts = {
+    week: summary.weekLabel,
+    weight: summary.weight,
+    bloodPressure: summary.bp ? {
+      avgHome: summary.bp.avgSystolic + "/" + summary.bp.avgDiastolic,
+      level: summary.bp.label,
+      readings: summary.bp.count,
+      readingsOverHomeThreshold: summary.bp.overCount
+    } : null,
+    exercise: summary.exercise,
+    food: summary.food
+  };
+  var payload = {
+    contents: [{ parts: [{ text: "Weekly data (JSON): " + JSON.stringify(facts) }] }],
+    systemInstruction: {
+      parts: [{
+        text: "You are a friendly Thai health coach writing the closing note of a weekly summary. " +
+              "Write 1-2 short Thai sentences (max 220 characters in total): mention one thing that went well and one concrete, small action for next week. " +
+              "Never diagnose, never mention medication or doses. If average home blood pressure is at or above 135/85, suggest seeing a doctor. " +
+              "Do not invent numbers that are not in the data. Plain text only, no markdown, no emoji."
+      }]
+    },
+    generationConfig: { thinkingConfig: { thinkingBudget: 0 } }
+  };
+  var text = String(callGeminiAPI(payload) || "").replace(/[*_#`]/g, "").replace(/\s+/g, " ").trim();
+  return text.length >= 10 && text.length <= 260 ? text : "";
+}

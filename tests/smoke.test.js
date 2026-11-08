@@ -908,6 +908,331 @@ function testClientExerciseScriptMatchesServer() {
   assert.ok(!/<\/script/i.test(server.getClientExerciseScript()));
 }
 
+function testDarkThemeOverridesSurfaceTokens() {
+  const css = fs.readFileSync(path.join(root, "Styles.html"), "utf8");
+  const dark = css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
+  const mustOverride = [
+    "--page-bg", "--card-bg", "--card-border", "--surface-soft", "--surface-hover", "--border-subtle",
+    "--text-primary", "--text-secondary", "--accent-text",
+    "--level-ok", "--level-ok-bg", "--level-warn", "--level-warn-bg",
+    "--level-high", "--level-high-bg", "--level-danger", "--level-danger-bg", "--level-none", "--level-none-bg"
+  ];
+  mustOverride.forEach(token => {
+    const count = (dark.match(new RegExp(token + "\\s*:", "g")) || []).length;
+    assert.ok(count >= 2, token + " must be set for both the media query and data-theme=dark");
+  });
+
+  // Surfaces must come from tokens, not light-only literals
+  const body = css.slice(0, css.indexOf("Dark mode:"));
+  const literal = body.split("\n").filter(line =>
+    !/^\s*--[a-z-]+:/.test(line) &&
+    !/ocr-banner/.test(line) &&
+    /background(-color)?:\s*(#fff|#ffffff|#f8fafc|#f4f6fa)\b/i.test(line));
+  assert.deepEqual(literal, [], "use var(--card-bg)/var(--surface-soft)/var(--page-bg) instead of light-only literals");
+}
+
+function testComputeWeeklySummaryAndAdvice() {
+  const ctx = loadBpContext();
+  load("WeeklySummary.js", ctx);
+  const DAY = 86400000;
+  // Sunday 2026-11-08 20:00 Thai time; the week is Mon 2 Nov - Sun 8 Nov
+  const now = Date.parse("2026-11-08T13:00:00Z");
+  const at = (daysAgo, hourTh) => Date.parse("2026-11-08T00:00:00Z") - daysAgo * DAY + (hourTh - 7) * 3600000;
+
+  const exerciseStats = ctx.summarizeExercise([
+    { name: "วิ่ง", time: at(0, 7), calories: 300, duration: 30, met: 9.8 },
+    { name: "สควอท", time: at(2, 18), calories: 120, duration: 0, reps: 36, type: "strength", met: 3.5 }
+  ], now);
+  const summary = ctx.computeWeeklySummary({
+    nowMs: now,
+    weights: [
+      { time: at(9, 7), weight: 73.0 },     // before the week
+      { time: at(3, 7), weight: 72.4 },
+      { time: at(0, 7), weight: 72.1 }
+    ],
+    targetWeight: 68,
+    bloodPressure: [
+      { systolic: 150, diastolic: 92, pulse: 80, period: "morning", time: at(1, 8) },
+      { systolic: 140, diastolic: 88, pulse: 76, period: "evening", time: at(2, 20) },
+      { systolic: 128, diastolic: 80, pulse: 70, period: "morning", time: at(3, 8) },
+      { systolic: 160, diastolic: 100, pulse: 90, period: "morning", time: at(9, 8) } // previous week
+    ],
+    exerciseStats,
+    steps: [{ dayIndex: ctx.exerciseDayIndex(at(0, 12)), steps: 8000 }, { dayIndex: ctx.exerciseDayIndex(at(1, 12)), steps: 6000 }, { dayIndex: ctx.exerciseDayIndex(at(20, 12)), steps: 99999 }],
+    foods: [
+      { time: at(0, 8), calories: 800, sodium: 1200 }, { time: at(0, 19), calories: 1500, sodium: 1500 },  // 2300 kcal, 2700 mg
+      { time: at(1, 12), calories: 1500, sodium: 900 },
+      { time: at(2, 12), calories: 2500, sodium: 2400 },
+      { time: at(10, 12), calories: 5000, sodium: 9000 }                                                    // previous week: ignored
+    ],
+    targets: { calories: 2000, sodium: 2000 }
+  });
+  const s = JSON.parse(JSON.stringify(summary));
+
+  assert.equal(s.hasData, true);
+  assert.equal(s.weight.latest, 72.1);
+  assert.equal(s.weight.change, -0.9, "vs the last reading before the week");
+  assert.equal(s.weight.comparedToPreviousWeek, true);
+  assert.equal(s.weight.remaining, 4.1);
+  assert.equal(s.bp.count, 3, "previous week excluded");
+  assert.equal(s.bp.avgSystolic, 139);
+  assert.equal(s.bp.avgDiastolic, 87);
+  assert.equal(s.bp.aboveThreshold, true);
+  assert.equal(s.bp.overCount, 2);
+  assert.equal(s.bp.morning.count, 2);
+  assert.equal(s.bp.evening.systolic, 140);
+  assert.equal(s.bp.previous.systolic, 160);
+  assert.equal(s.exercise.activeDays, 2);
+  assert.equal(s.exercise.stepsAvg, 7000, "only this week's step days");
+  assert.equal(s.exercise.strengthDays, 1);
+  assert.equal(s.food.daysLogged, 3, "previous week excluded");
+  assert.equal(s.food.avgCalories, 2100);
+  assert.equal(s.food.daysOverCalories, 2);
+  assert.equal(s.food.daysOverSodium, 2);
+
+  const advice = ctx.buildWeeklyAdvice(s);
+  assert.ok(advice.length >= 1 && advice.length <= 2);
+  assert.match(advice[0], /ความดัน/, "blood pressure is the first priority");
+  assert.ok(advice.every(t => !/ยา|วินิจฉัยว่า/.test(t)), "no medication or diagnosis wording");
+
+  // Quiet weeks and good weeks
+  const empty = ctx.computeWeeklySummary({ nowMs: now, weights: [], bloodPressure: [], exerciseStats: ctx.summarizeExercise([], now), steps: [], foods: [], targets: {} });
+  assert.equal(empty.hasData, false);
+  assert.match(ctx.buildWeeklyAdvice(empty)[0], /ยังไม่ได้บันทึกการออกกำลังกาย/);
+  const great = { bp: { aboveThreshold: false }, exercise: { goalReached: true, strengthDays: 2, strengthGoal: 2 }, food: { daysOverSodium: 0, daysOverCalories: 0 }, weight: null };
+  assert.match(ctx.buildWeeklyAdvice(great)[0], /ทำได้ดีมาก/);
+
+  // Flex carousel: valid structure, only sections with data, AI/rule advice last
+  const flex = ctx.buildWeeklySummaryFlex(s, { home: "https://liff.line.me/x", health: "https://liff.line.me/x?page=health", exercise: "https://liff.line.me/x?page=exercise" }, advice);
+  assert.equal(flex.type, "flex");
+  assert.equal(flex.contents.type, "carousel");
+  assert.equal(flex.contents.contents.length, 5, "weight, bp, exercise, food, advice");
+  flex.contents.contents.forEach((bubble, i) => {
+    ["header", "body"].forEach(part => validateFlexNode(bubble[part], "bubble" + i + "." + part));
+    if (bubble.footer) validateFlexNode(bubble.footer, "bubble" + i + ".footer");
+  });
+  const flat = JSON.stringify(flex);
+  assert.match(flat, /139\/87/);
+  assert.match(flat, /ไม่ใช่การวินิจฉัย/);
+  assert.match(flat, /page=health/);
+  const onlyWeight = ctx.buildWeeklySummaryFlex(Object.assign({}, s, { bp: null, exercise: null, food: null }), {}, ["ok"]);
+  assert.equal(onlyWeight.contents.contents.length, 2);
+}
+
+function testSendWeeklySummariesRespectsOptOutAndSkipsEmptyWeeks() {
+  const ctx = loadBpContext({ ScriptApp: {}, PropertiesService: { getScriptProperties: () => ({ getProperty: () => "LIFF_1" }) } });
+  load("WeeklySummary.js", ctx);
+  const pushed = [];
+  const errors = [];
+  ctx.getSheetDataAsJson = () => [
+    { line_user_id: "U_on", weekly_summary: "" },
+    { line_user_id: "U_off", weekly_summary: "off" },
+    { line_user_id: "U_quiet", weekly_summary: "on" },
+    { line_user_id: "U_boom", weekly_summary: "on" },
+    { line_user_id: "unknown", weekly_summary: "on" }
+  ];
+  ctx.sanitizeUserId = id => String(id || "");
+  ctx.buildWeeklySummary = id => {
+    if (id === "U_boom") throw new Error("sheet error");
+    return id === "U_quiet" ? { hasData: false } : {
+      hasData: true, weekLabel: "2 พ.ย. - 8 พ.ย.", weight: { latest: 72, change: -0.5, comparedToPreviousWeek: true, count: 1, target: 0, remaining: null },
+      bp: null, exercise: null, food: null
+    };
+  };
+  ctx.generateWeeklyAdvice = () => { throw new Error("AI down"); };
+  ctx.getLiffUrl = id => "https://liff.line.me/x?userId=" + id;
+  ctx.getLiffPageUrl = (id, page) => "https://liff.line.me/x?userId=" + id + "&page=" + page;
+  ctx.sendLineMessage = (id, token, msg) => { pushed.push({ id, token, msg }); return true; };
+  ctx.logErrorToSheet = (type, id) => errors.push([type, id]);
+
+  assert.equal(ctx.sendWeeklySummaries(), 1);
+  assert.deepEqual(pushed.map(p => p.id), ["U_on"], "opt-out, quiet weeks and unknown ids are skipped");
+  assert.equal(pushed[0].token, "", "scheduled messages are pushes, not replies");
+  assert.equal(pushed[0].msg.contents.type, "carousel");
+  assert.deepEqual(errors, [["weekly_summary", "U_boom"]], "one failing user must not stop the others");
+  assert.match(JSON.stringify(pushed[0].msg), /สัปดาห์นี้ทำได้ดีมาก|ยังไม่ได้บันทึกการออกกำลังกาย/, "rule-based tip is the AI fallback");
+}
+
+function testNormalizeHealthImportItems() {
+  const ctx = loadBpContext();
+  load("HealthImport.js", ctx);
+  const now = Date.parse("2026-11-08T13:00:00Z");
+  const n = raw => JSON.parse(JSON.stringify(ctx.normalizeHealthImportItem(raw, { source: "hc" }, now)));
+
+  const steps = n({ type: "StepsRecord", startTime: "2026-11-08T00:00:00+07:00", count: 8421 });
+  assert.equal(steps.ok, true);
+  assert.equal(steps.item.type, "steps");
+  assert.equal(steps.item.steps, 8421);
+  assert.equal(steps.item.source, "hc");
+
+  const run = n({ type: "exercise", start: "2026-11-08T07:00:00+07:00", end: "2026-11-08T07:30:00+07:00", exercise_type: 56, distance_m: 5000, calories: 320, avg_heart_rate: 148, id: "abc" });
+  assert.equal(run.item.name, "วิ่ง");
+  assert.equal(run.item.minutes, 30);
+  assert.equal(run.item.distanceKm, 5);
+  assert.equal(run.item.calories, 320);
+  assert.equal(run.item.externalId, "abc");
+  assert.equal(n({ type: "workout", start: 1762560000, end: 1762561800, exercise_type: "STRENGTH_TRAINING" }).item.name, "STRENGTH TRAINING");
+  assert.equal(ctx.detectExerciseActivity(n({ type: "workout", start: 1762560000, end: 1762561800, exercise_type: "STRENGTH_TRAINING" }).item.name).type, "strength");
+
+  const bpItem = n({ type: "blood_pressure", time: "2026-11-08T08:00:00+07:00", sys: 128, dia: 82, pulse: 70 });
+  assert.equal(bpItem.item.systolic, 128);
+  assert.equal(bpItem.item.pulse, 70);
+  assert.equal(n({ type: "weight", start: "2026-11-08T06:30:00+07:00", weight_kg: "72.46" }).item.weightKg, 72.5);
+
+  // Rejections
+  assert.equal(n(null).ok, false);
+  assert.equal(n({ type: "sleep", start: "2026-11-08T00:00:00Z" }).ok, false);
+  assert.equal(n({ type: "steps", count: 100 }).ok, false, "no start time");
+  assert.equal(n({ type: "steps", start: "2026-11-08T00:00:00Z", count: 999999 }).ok, false);
+  assert.equal(n({ type: "steps", start: "2027-01-01T00:00:00Z", count: 10 }).ok, false, "future");
+  assert.equal(n({ type: "blood_pressure", start: "2026-11-08T08:00:00Z", systolic: 80, diastolic: 120 }).ok, false);
+  assert.equal(n({ type: "weight", start: "2026-11-08T08:00:00Z", weight_kg: 5 }).ok, false);
+  assert.equal(n({ type: "exercise", start: "2026-11-08T07:00:00Z", end: "2026-11-08T07:00:20Z" }).ok, false, "under a minute");
+
+  // Keys: external ids win, otherwise the time range; steps are replaced per day, not keyed
+  const key = o => ctx.healthImportKey(ctx.normalizeHealthImportItem(o, { source: "hc" }, now).item);
+  assert.equal(key({ type: "weight", start: "2026-11-08T06:30:00+07:00", weight_kg: 72, id: "w1" }), "hc|weight|w1");
+  assert.match(key({ type: "exercise", start: "2026-11-08T07:00:00+07:00", end: "2026-11-08T07:30:00+07:00" }), /^hc\|exercise\|\d+-\d+$/);
+  assert.equal(key({ type: "steps", start: "2026-11-08T00:00:00+07:00", count: 5 }), null);
+  assert.equal(ctx.healthSafeEqual_("abc", "abc"), true);
+  assert.equal(ctx.healthSafeEqual_("abc", "abd"), false);
+  assert.equal(ctx.healthSafeEqual_("abc", "abcd"), false);
+  assert.equal(ctx.healthSafeEqual_("", ""), true);
+}
+
+function testImportHealthDataAuthDedupAndWrites() {
+  const props = { HEALTH_IMPORT_TOKEN: "secret-token", HEALTH_IMPORT_USER_ID: "U1" };
+  const ctx = loadBpContext({ PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || "" }) } });
+  load("HealthImport.js", ctx);
+  const calls = { exercise: [], bp: [], weight: [], steps: [], keys: [] };
+  const known = {};
+  ctx.sanitizeUserId = id => String(id || "");
+  ctx.getUser = id => id === "U1" ? { line_user_id: "U1", current_weight: 80 } : null;
+  ctx.getLatestWeight = () => 72;
+  ctx.getImportedKeySet = () => Object.assign({}, known);
+  ctx.recordImportedKeys = (id, entries) => { entries.forEach(e => { known[e.key] = true; calls.keys.push(e.key); }); };
+  ctx.logExercise = (...args) => calls.exercise.push(args);
+  ctx.logBloodPressure = (id, data) => calls.bp.push(data);
+  ctx.logWeight = (...args) => calls.weight.push(args);
+  ctx.upsertDailySteps = (...args) => calls.steps.push(args);
+  const now = Date.parse("2026-11-08T13:00:00Z");
+
+  const items = [
+    { type: "steps", start: "2026-11-08T00:00:00+07:00", count: 3000 },
+    { type: "steps", start: "2026-11-08T12:00:00+07:00", count: 5421 },
+    { type: "exercise", start: "2026-11-08T07:00:00+07:00", end: "2026-11-08T07:30:00+07:00", exercise_type: 56, distance_km: 5, id: "run1" },
+    { type: "blood_pressure", start: "2026-11-08T08:00:00+07:00", systolic: 128, diastolic: 82, id: "bp1" },
+    { type: "weight", start: "2026-11-08T06:30:00+07:00", weight_kg: 72.1, id: "w1" },
+    { type: "sleep", start: "2026-11-08T00:00:00+07:00" }
+  ];
+
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.importHealthData({ token: "wrong", items }, now))), { ok: false, error: "unauthorized" });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.importHealthData({ items }, now))), { ok: false, error: "unauthorized" });
+  assert.equal(calls.exercise.length + calls.bp.length + calls.weight.length + calls.steps.length, 0, "nothing is written without the token");
+  props.HEALTH_IMPORT_TOKEN = "";
+  assert.equal(ctx.importHealthData({ token: "", items }, now).error, "unauthorized", "an unset token never matches an empty one");
+  props.HEALTH_IMPORT_TOKEN = "secret-token";
+  assert.equal(ctx.importHealthData({ token: "secret-token", user_id: "U9", items }, now).error, "unknown_user");
+  assert.equal(ctx.importHealthData({ token: "secret-token", items: "nope" }, now).error, "items_must_be_an_array");
+  assert.equal(ctx.importHealthData({ token: "secret-token", items: new Array(501).fill({}) }, now).error, "too_many_items");
+
+  const r = JSON.parse(JSON.stringify(ctx.importHealthData({ token: "secret-token", source: "hc", items }, now)));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.imported, { steps_days: 1, exercise: 1, blood_pressure: 1, weight: 1 });
+  assert.equal(r.errors.length, 1, "the sleep record is reported");
+  assert.equal(r.errors[0].index, 5);
+  assert.equal(calls.steps.length, 1);
+  assert.equal(calls.steps[0][2], 8421, "steps from the same day are summed into one total");
+  const ex = calls.exercise[0];
+  assert.equal(ex[1], "วิ่ง");
+  assert.equal(ex[3], 30);
+  assert.equal(ex[5], "hc");
+  assert.equal(ex[7].distance_km, 5);
+  assert.equal(ex[7].timestamp.getTime(), Date.parse("2026-11-08T07:00:00+07:00"), "workout keeps its real start time");
+  assert.ok(ex[2] > 0, "calories are estimated from MET and body weight when the app sends none");
+  assert.equal(calls.bp[0].systolic, 128);
+  assert.equal(calls.bp[0].source, "hc");
+  assert.equal(calls.weight[0][1], 72.1);
+
+  // Retrying the same payload creates no duplicates; steps are simply replaced
+  const again = JSON.parse(JSON.stringify(ctx.importHealthData({ token: "secret-token", source: "hc", items }, now)));
+  assert.equal(again.duplicates, 3);
+  assert.deepEqual(again.imported, { steps_days: 1, exercise: 0, blood_pressure: 0, weight: 0 });
+  assert.equal(calls.exercise.length, 1);
+  assert.equal(calls.bp.length, 1);
+  assert.equal(calls.weight.length, 1);
+  assert.equal(calls.steps.length, 2);
+}
+
+function testDoPostRoutesHealthImport() {
+  const { context } = createControllerContext({});
+  load("HealthImport.js", context);
+  let received = null;
+  context.importHealthData = payload => { received = payload; return { ok: true, imported: {} }; };
+  context.ContentService = {
+    MimeType: { TEXT: "text", JSON: "json" },
+    createTextOutput: text => ({ text, setMimeType(m) { this.mime = m; return this; } })
+  };
+  const out = context.doPost({ postData: { contents: JSON.stringify({ action: "health_import", token: "t", items: [] }) } });
+  assert.equal(received.token, "t");
+  assert.equal(out.mime, "json");
+  assert.equal(JSON.parse(out.text).ok, true);
+
+  // A LINE webhook body still goes the normal way
+  received = null;
+  context.doPost({ postData: { contents: JSON.stringify({ events: [] }) } });
+  assert.equal(received, null);
+
+  // Errors never leak details
+  context.importHealthData = () => { throw new Error("secret detail"); };
+  context.logErrorToSheet = () => {};
+  const failed = context.doPost({ postData: { contents: JSON.stringify({ action: "health_import" }) } });
+  assert.equal(JSON.parse(failed.text).error, "server_error");
+  assert.ok(!/secret detail/.test(failed.text));
+}
+
+function testDbStepsImportLogAndWeightTimestamp() {
+  const ctx = loadBpContext({
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    Utilities: { formatDate: (d, tz, fmt) => d.toISOString().slice(0, 10) }
+  });
+  load("Db.js", ctx);
+  const sheets = {
+    DailySteps: createBloodTestSheet(ctx.DAILY_STEPS_HEADERS, []),
+    ImportLog: createBloodTestSheet(ctx.IMPORT_LOG_HEADERS, []),
+    WeightLogs: createBloodTestSheet(["timestamp", "line_user_id", "weight"], [[new Date("2026-11-07T00:00:00Z"), "U1", 71]])
+  };
+  ctx.getSpreadsheet = () => ({ getSheetByName: name => sheets[name] });
+  ctx.updateDatabaseSchema = () => {};
+
+  const day = ctx.exerciseDayIndex(Date.parse("2026-11-08T05:00:00Z"));
+  ctx.upsertDailySteps("U1", day, 5000, "hc");
+  ctx.upsertDailySteps("U1", day, 8421.4, "hc");
+  ctx.upsertDailySteps("U1", day, 9000, "phone2");
+  assert.equal(sheets.DailySteps.data.length, 3, "header + one row per source");
+  assert.deepEqual([...ctx.getDailySteps("U1").map(d => d.steps)], [9000], "the larger source wins for a day");
+  assert.throws(() => ctx.upsertDailySteps("U1", day, -5, "hc"));
+  assert.throws(() => ctx.upsertDailySteps("", day, 5, "hc"));
+  const overview = ctx.getDailyStepsOverview("U1", Date.parse("2026-11-08T05:00:00Z"));
+  assert.equal(overview.today, 9000);
+  assert.equal(overview.avg7, 9000);
+
+  assert.equal(ctx.recordImportedKeys("U1", [{ key: "hc|weight|w1", type: "weight", source: "hc" }, { key: "hc|exercise|1-2", type: "exercise", source: "hc" }]), 2);
+  const keys = ctx.getImportedKeySet("U1");
+  assert.equal(keys["hc|weight|w1"], true);
+  assert.equal(Object.keys(ctx.getImportedKeySet("U2")).length, 0);
+
+  // An older imported weight is stored with its own time and does not replace the profile weight
+  let savedUser = null;
+  ctx.getUser = () => ({ line_user_id: "U1", current_weight: 71 });
+  ctx.saveUser = u => { savedUser = u; };
+  ctx.logWeight("U1", 73.5, new Date("2026-11-01T00:00:00Z"));
+  assert.equal(sheets.WeightLogs.data[sheets.WeightLogs.data.length - 1][0].toISOString(), "2026-11-01T00:00:00.000Z");
+  assert.equal(savedUser, null, "older reading does not touch the profile");
+  ctx.logWeight("U1", 70.2, new Date("2026-11-08T00:00:00Z"));
+  assert.equal(savedUser.current_weight, 70.2, "newer reading updates the profile");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -935,6 +1260,13 @@ testSummarizeExercise();
 testLogExerciseStoresDetailColumns();
 testExerciseTextRouting();
 testClientExerciseScriptMatchesServer();
-console.log("Smoke tests passed (27/27)");
+testDarkThemeOverridesSurfaceTokens();
+testComputeWeeklySummaryAndAdvice();
+testSendWeeklySummariesRespectsOptOutAndSkipsEmptyWeeks();
+testNormalizeHealthImportItems();
+testImportHealthDataAuthDedupAndWrites();
+testDoPostRoutesHealthImport();
+testDbStepsImportLogAndWeightTimestamp();
+console.log("Smoke tests passed (34/34)");
 
 

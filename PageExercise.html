@@ -9,7 +9,7 @@
         <div class="week-goal">
           <div class="week-goal__ring">
             <svg width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="ความคืบหน้าเป้า 150 นาทีต่อสัปดาห์">
-              <circle cx="48" cy="48" r="40" fill="none" stroke="#E2E8F0" stroke-width="9"></circle>
+              <circle class="ring-track" cx="48" cy="48" r="40" fill="none" stroke="#E2E8F0" stroke-width="9"></circle>
               <circle id="week-goal-ring" cx="48" cy="48" r="40" fill="none" stroke="#0F766E" stroke-width="9" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3" transform="rotate(-90 48 48)"></circle>
             </svg>
             <div class="week-goal__center"><strong id="week-goal-minutes">0</strong><small id="week-goal-of">/ 150 นาที</small></div>
@@ -22,6 +22,7 @@
           </div>
         </div>
         <p id="week-goal-hint" class="text-muted text-xs mt-1"></p>
+        <p id="week-steps" class="text-sm mt-1 is-hidden"></p>
         <div class="chart-container chart-container--sm mt-3">
           <canvas id="exerciseWeekChart" role="img" aria-label="นาทีออกกำลังกาย 7 วันล่าสุดแยกตามประเภท"></canvas>
         </div>

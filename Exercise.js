@@ -28,7 +28,7 @@ var EXERCISE_ACTIVITIES = [
   { key: "stairs", th: "เดินขึ้นบันได", type: "cardio", met: 8.8, kw: "ขึ้นบันได|stair\\s?climb|\\bstairs\\b" },
   { key: "hiking", th: "เดินป่า/ปีนเขา", type: "cardio", met: 6.0, kw: "เดินป่า|ปีนเขา|\\bhik(e|ing)\\b" },
   { key: "jumprope", th: "กระโดดเชือก", type: "cardio", met: 11.8, kw: "กระโดดเชือก|jump\\s?rope|skipping" },
-  { key: "hiit", th: "HIIT", type: "cardio", met: 8.0, kw: "hiit|เซอร์กิต|\\bcircuit\\b" },
+  { key: "hiit", th: "HIIT", type: "cardio", met: 8.0, kw: "hiit|high\\s?intensity|เซอร์กิต|\\bcircuit\\b" },
   { key: "running", th: "วิ่ง", type: "cardio", met: 8.3, kw: "วิ่ง|\\brun(ning)?\\b|\\bjog(ging)?\\b|จ็อก" },
   { key: "walking", th: "เดิน", type: "cardio", met: 3.8, kw: "เดิน|\\bwalk(ing)?\\b" },
   { key: "cycling", th: "ปั่นจักรยาน", type: "cardio", met: 6.8, kw: "ปั่น|จักรยาน|\\bcycl(e|ing)\\b|\\bbik(e|ing)\\b" },
@@ -49,7 +49,7 @@ var EXERCISE_ACTIVITIES = [
   { key: "pilates", th: "พิลาทิส", type: "flexibility", met: 3.0, kw: "พิลาทีส|พิลาติส|พิลาทิส|pilates" },
   { key: "stretching", th: "ยืดเหยียด", type: "flexibility", met: 2.3, kw: "ยืดเหยียด|สเตรท|\\bstretch(ing)?\\b" },
   { key: "bodyweight", th: "บอดี้เวท", type: "strength", met: 3.8, kw: "บอดี้เวท|bodyweight|วิดพื้น|push[- ]?ups?|ซิทอัพ|sit[- ]?ups?|แพลงก์|แพลงค์|\\bplank\\b|ดึงข้อ|pull[- ]?ups?|คาลิสเธนิก|calisthenic|เบอร์ปี|burpee|\\bcrunch(es)?\\b" },
-  { key: "strength", th: "เวทเทรนนิ่ง", type: "strength", met: 3.5, kw: "เวท|ยกน้ำหนัก|\\bweights?\\b|ดัมเบล|dumbbell|บาร์เบล|barbell|สควอท|\\bsquats?\\b|เดดลิฟ|deadlift|เบนช์|\\bbench\\b|ลันจ์|\\blunges?\\b|\\bpress\\b|\\bcurl\\b" },
+  { key: "strength", th: "เวทเทรนนิ่ง", type: "strength", met: 3.5, kw: "เวท|ยกน้ำหนัก|\\bweights?\\b|strength\\s?training|weight\\s?lifting|ดัมเบล|dumbbell|บาร์เบล|barbell|สควอท|\\bsquats?\\b|เดดลิฟ|deadlift|เบนช์|\\bbench\\b|ลันจ์|\\blunges?\\b|\\bpress\\b|\\bcurl\\b" },
   { key: "cardio", th: "คาร์ดิโอ", type: "cardio", met: 5.0, kw: "คาร์ดิโอ|\\bcardio\\b" },
   { key: "general", th: "ออกกำลังกาย", type: "cardio", met: 4.5, kw: "ออกกำลังกาย|\\bworkout\\b|\\bexercise\\b" }
 ];

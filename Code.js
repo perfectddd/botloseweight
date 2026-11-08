@@ -118,6 +118,12 @@ function doPost(e) {
   try {
     postDataString = e.postData.contents;
     var postData = JSON.parse(postDataString);
+
+    // Phone import (Health Connect app / Tasker) uses the same web app URL as the LINE webhook
+    if (postData && postData.action === "health_import") {
+      return handleHealthImportRequest(postData);
+    }
+
     var events = postData.events;
     
     if (!events || events.length === 0) {
@@ -626,6 +632,9 @@ function updateUserSettings(lineUserId, data) {
   user.gender = data.gender || user.gender || "male";
   user.age = parseInt(data.age || user.age || 0);
   user.activity_level = data.activityLevel || user.activity_level || "sedentary";
+  if (Object.prototype.hasOwnProperty.call(data, "weeklySummary")) {
+    user.weekly_summary = data.weeklySummary ? "on" : "off";
+  }
   user.health_conditions = String(Object.prototype.hasOwnProperty.call(data, "healthConditions") ? data.healthConditions : (user.health_conditions || "")).trim().substring(0, 500);
   
   if (data.dailyCalorieTarget) {
@@ -1085,6 +1094,16 @@ function saveUserBloodPressure(lineUserId, data) {
 function deleteUserBloodPressure(lineUserId, rowIndex) {
   deleteBloodPressure(lineUserId, rowIndex);
   return getDailySummary(lineUserId);
+}
+
+/** Client API: sends this week's summary to the user's chat right now (one push message). */
+function sendWeeklySummaryNow(lineUserId) {
+  lineUserId = sanitizeUserId(lineUserId);
+  if (!lineUserId) throw new Error("Missing LINE user ID");
+  var sent = sendWeeklySummaryToUser(lineUserId);
+  return sent
+    ? { ok: true }
+    : { ok: false, reason: "สัปดาห์นี้ยังไม่มีข้อมูลให้สรุป หรือส่งข้อความไม่สำเร็จ" };
 }
 
 var BLOOD_TEST_IMAGE_MIME_TYPES =["image/jpeg", "image/png", "image/webp"];
