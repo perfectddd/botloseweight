@@ -14,6 +14,21 @@ var EXERCISE_EXTRA_HEADERS = [
   "avg_heart_rate", "steps", "met", "notes"
 ];
 
+/**
+ * Forces Google Sheets to keep a value as text. Without it "2026-12-15" becomes a date
+ * cell and "09:00" a time cell; time cells are stored on 30 Dec 1899, when Bangkok's
+ * offset was local mean time (+6:42), so reading them back in GMT+7 shifts the minutes.
+ * The apostrophe is not part of the stored value; readers strip it anyway (see stripTextCell_).
+ */
+function textCell_(value) {
+  var s = String(value === undefined || value === null ? "" : value);
+  return s ? "'" + s : "";
+}
+
+function stripTextCell_(value) {
+  return String(value === undefined || value === null ? "" : value).replace(/^'/, "").trim();
+}
+
 /** Appointments sheet columns; appointment_iso and time_24 (added later) drive sorting and countdowns. */
 var APPOINTMENT_HEADERS = [
   "timestamp", "line_user_id", "patient_name", "hospital_name",
@@ -1167,7 +1182,7 @@ function buildBloodTestRecord_(lineUserId, data, timestamp) {
   var record = {
     "timestamp": timestamp || new Date(),
     "line_user_id": lineUserId,
-    "test_date": normalizeLabDate(data.test_date || data.testDate || ""),
+    "test_date": textCell_(normalizeLabDate(data.test_date || data.testDate || "")),
     "source": String(data.source || "manual").substring(0, 30),
     "fasting_hours": labCellValue_(data.fasting_hours || data.fastingHours),
     "notes": String(data.notes || "").substring(0, 500)
@@ -1237,7 +1252,7 @@ function formatLabDateCell_(value) {
   if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, "GMT+7", "yyyy-MM-dd");
   }
-  return normalizeLabDate(value);
+  return normalizeLabDate(stripTextCell_(value));
 }
 
 /**
@@ -1421,8 +1436,8 @@ function logAppointment(lineUserId, data) {
       "note": fields.note,
       "created_at_str": data.created_at || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd HH:mm น."),
       "status": data.status || fields.status || "confirmed",
-      "appointment_iso": fields.appointment_iso,
-      "time_24": fields.time_24
+      "appointment_iso": textCell_(fields.appointment_iso),
+      "time_24": textCell_(fields.time_24)
     };
 
     var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
@@ -1489,7 +1504,7 @@ function formatAppointmentIsoCell_(value) {
   if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, "GMT+7", "yyyy-MM-dd");
   }
-  var s = String(value || "").trim();
+  var s = stripTextCell_(value);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
 }
 
@@ -1498,7 +1513,7 @@ function formatAppointmentTimeCell_(value) {
   if (Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, "GMT+7", "HH:mm");
   }
-  var s = String(value || "").trim();
+  var s = stripTextCell_(value);
   return /^\d{1,2}:\d{2}$/.test(s) ? (s.length === 4 ? "0" + s : s) : "";
 }
 
@@ -1527,7 +1542,7 @@ function updateAppointment(lineUserId, rowIndex, data) {
       "patient_name": fields.patient_name, "hospital_name": fields.hospital_name,
       "appointment_date": fields.appointment_date, "appointment_time": fields.appointment_time,
       "department": fields.department, "queue_number": fields.queue_number, "note": fields.note,
-      "status": fields.status, "appointment_iso": fields.appointment_iso, "time_24": fields.time_24
+      "status": fields.status, "appointment_iso": textCell_(fields.appointment_iso), "time_24": textCell_(fields.time_24)
     };
     var row = headers.map(function(h, i) { return updated.hasOwnProperty(h) ? updated[h] : current[i]; });
     sheet.getRange(rowIndex, 1, 1, lastCol).setValues([row]);

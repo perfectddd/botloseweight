@@ -196,7 +196,11 @@ function parseAppointmentText(text, nowMs) {
   if (!/นัด\s*(หมอ|ตรวจ|พบแพทย์|แพทย์|เจาะเลือด|รพ)|appointment/i.test(s)) return null;
 
   var iso = parseThaiDate(s, nowMs);
-  if (!iso) return { needDate: true };
+  if (!iso) {
+    // "เมื่อวานนัดหมอแล้วความดัน 150/95" logs blood pressure; let that parser have it
+    if (typeof parseBloodPressureText === "function" && parseBloodPressureText(s)) return null;
+    return { needDate: true };
+  }
   var time24 = parseApptTime(s);
 
   var hospital = "";

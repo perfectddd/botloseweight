@@ -648,6 +648,8 @@ function deleteExerciseLogEntry(lineUserId, rowIndex) {
  * Client API: Updates user settings (BMR inputs)
  */
 function updateUserSettings(lineUserId, data) {
+  // saveUser only writes columns that exist; add weekly_summary / appointment_reminder first
+  updateDatabaseSchema();
   var user = getUser(lineUserId) || { line_user_id: lineUserId };
   
   user.height = parseInt(data.height || user.height || 0);
@@ -954,7 +956,9 @@ function handleExerciseLog(lineUserId, ex, source, replyToken) {
     distanceKm: ex.distanceKm, weightKg: bodyWeight, intensity: ex.intensity
   });
   // Prefer the MET estimate; fall back to the AI's guess when no duration/reps could be determined
-  var calories = est.minutes > 0 ? est.kcal : Math.max(0, Math.round(ex.aiCalories || 0));
+  var calories = ex.calories > 0 ? Math.round(ex.calories)
+    : est.minutes > 0 ? est.kcal
+    : Math.max(0, Math.round(ex.aiCalories || 0));
   var minutes = ex.minutes > 0 ? ex.minutes : (est.minutesEstimated ? est.minutes : 0);
 
   logExercise(lineUserId, ex.name, calories, minutes, ex.reps || 0, source || "manual", "", {

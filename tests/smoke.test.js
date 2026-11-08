@@ -698,7 +698,8 @@ function testBloodTestHistoryEditAndBlankCells() {
   assert.equal(appended[headers.indexOf("sugar")], 101);
   assert.equal(appended[headers.indexOf("ldl")], "");
   assert.equal(appended[headers.indexOf("hdl")], "");
-  assert.equal(appended[headers.indexOf("test_date")], "2026-11-05");
+  assert.equal(appended[headers.indexOf("test_date")], "'2026-11-05", "written as a text cell so Sheets does not turn it into a date");
+  assert.equal(ctx.getBloodTestHistory("U1").filter(r => r.sugar === 101)[0].testDate, "2026-11-05", "read back without the apostrophe");
 
   // Update keeps the original timestamp and enforces ownership
   const originalTs = sheet.data[2][0];
@@ -1454,12 +1455,19 @@ function testAppointmentStorage() {
   assert.equal(ctx.formatAppointmentIsoCell_(new Date("2026-12-14T17:00:00Z")), "2026-12-15", "a Date cell is read in Thai time");
   assert.equal(ctx.formatAppointmentTimeCell_(new Date("1899-12-30T02:15:00Z")), "09:15");
   assert.equal(ctx.formatAppointmentTimeCell_("9:05"), "09:05");
+  assert.equal(ctx.formatAppointmentTimeCell_("'09:05"), "09:05");
+  assert.equal(ctx.formatAppointmentIsoCell_("'2026-12-15"), "2026-12-15");
+  assert.equal(ctx.textCell_(""), "", "empty stays empty");
+  assert.equal(ctx.textCell_("09:00"), "'09:00");
 
   // New rows are normalised; the same appointment is not saved twice
   assert.equal(ctx.logAppointment("U1", { hospital_name: "โรงพยาบาลน่าน", appointment_date: "15 ธ.ค. 69", appointment_time: "9 โมง", note: "งดน้ำ" }), true);
   const added = Object.fromEntries(headers.map((h, i) => [h, sheet.data[sheet.data.length - 1][i]]));
-  assert.equal(added.appointment_iso, "2026-12-15");
-  assert.equal(added.time_24, "09:00");
+  assert.equal(added.appointment_iso, "'2026-12-15", "text cell, not a date cell");
+  assert.equal(added.time_24, "'09:00", "text cell: time cells shift by Bangkok's 1899 offset when read in GMT+7");
+  const readBack = ctx.getAppointments("U1").filter(a => a.hospitalName === "โรงพยาบาลน่าน")[0];
+  assert.equal(readBack.iso, "2026-12-15");
+  assert.equal(readBack.time24, "09:00");
   assert.equal(added.appointment_date, "15 ธ.ค. 2569");
   assert.equal(added.appointment_time, "09:00 น.");
   assert.equal(added.status, "confirmed");
@@ -1478,7 +1486,7 @@ function testAppointmentStorage() {
   const rowIndex = 4; // header=1, legacy U1=2, other U2=3, first appended row=4
   const createdTs = sheet.data[rowIndex - 1][0];
   assert.equal(ctx.updateAppointment("U1", rowIndex, { hospital_name: "โรงพยาบาลน่าน", appointment_iso: "2026-12-16", time_24: "10:00", department: "ไต", status: "done" }), true);
-  assert.equal(sheet.data[rowIndex - 1][col("appointment_iso")], "2026-12-16");
+  assert.equal(sheet.data[rowIndex - 1][col("appointment_iso")], "'2026-12-16");
   assert.equal(sheet.data[rowIndex - 1][col("department")], "ไต");
   assert.equal(sheet.data[rowIndex - 1][col("status")], "done");
   assert.equal(sheet.data[rowIndex - 1][0], createdTs);
@@ -1695,8 +1703,10 @@ function testSendAppointmentReminders() {
 function testAppointmentReminderSetting() {
   const { context } = createControllerContext({});
   let saved = null;
+  let migrated = 0;
+  context.updateDatabaseSchema = () => { migrated++; };
   context.getUser = () => ({ line_user_id: "U1", height: 170, target_weight: 65, gender: "male", age: 30, activity_level: "sedentary" });
-  context.saveUser = u => { saved = JSON.parse(JSON.stringify(u)); };
+  context.saveUser = u => { assert.ok(migrated > 0, "the new Users columns must exist before saving"); saved = JSON.parse(JSON.stringify(u)); };
   context.getDailySummary = () => ({});
   context.updateUserSettings("U1", { appointmentReminder: false, weeklySummary: true });
   assert.equal(saved.appointment_reminder, "off");
@@ -1757,6 +1767,50 @@ function testClaspPushesEveryRuntimeFileAndNothingElse() {
     assert.ok(dashboard.includes(fn + "()"), "Dashboard.html must inject " + fn));
 }
 
+function testChatRoutingWithRealisticMessages() {
+  // Same order as handleTextMessage: appointment -> blood pressure -> exercise -> AI
+  const ctx = loadBpContext();
+  const now = Date.parse("2026-11-08T05:00:00Z");
+  function route(t) {
+    const a = ctx.parseAppointmentText(t, now);
+    if (a) return a.needDate ? "appt?" : "appt";
+    if (ctx.parseBloodPressureText(t)) return "bp";
+    if (ctx.parseExerciseText(t)) return "exercise";
+    return "ai";
+  }
+  const expected = {
+    // food and weight must reach the AI classifier
+    "ข้าวผัดกระเพราหมูกรอบไข่ดาวตอนเที่ยง": "ai", "ส้มตำ 1 จาน 120 บาท": "ai", "ชาเย็นปั่น 1 แก้ว": "ai",
+    "น้ำปั่นผลไม้ 500 ml": "ai", "ก๋วยเตี๋ยว 1 ชาม 15 นาทีที่แล้ว": "ai", "เค้ก 1/2 ชิ้น": "ai",
+    "กินข้าวหลังเดิน 30 นาที": "ai", "ดื่มน้ำหลังวิ่ง 1 ชั่วโมง": "ai", "ปิ้งย่าง 2 ชั่วโมง": "ai",
+    "น้ำหนัก 70.5": "ai", "ชั่งน้ำหนักเช้านี้ได้ 70.8 กก": "ai", "วันที่ 12/11 กินส้มตำ": "ai",
+    "นัดเพื่อนกินข้าว 15 ธ.ค.": "ai", "เดิน 10000 ก้าว": "ai",
+    // exercise
+    "วิ่งลู่วิ่ง 45 นาที 350 แคล": "exercise", "เล่นบาสเก็ตบอลไป 1 ชั่วโมง": "exercise", "ปั่นจักรยาน 20 กม": "exercise",
+    // blood pressure, including a BP note that mentions a past appointment
+    "ความดัน 135/85 ชีพจร 72": "bp", "135/85": "bp", "เมื่อวานนัดหมอแล้วความดัน 150/95": "bp",
+    // appointments
+    "นัดหมอ 15 ธ.ค. 69 เวลา 9:00 รพ.น่าน": "appt", "นัดตรวจเลือดพรุ่งนี้ 8 โมง": "appt", "นัดหมอ": "appt?"
+  };
+  Object.keys(expected).forEach(t => assert.equal(route(t), expected[t], "routing of: " + t));
+
+  // Calories the user typed are kept instead of being replaced by the MET estimate
+  assert.equal(ctx.parseExerciseText("วิ่งลู่วิ่ง 45 นาที 350 แคล").calories, 350);
+  assert.equal(ctx.parseExerciseText("ปั่นจักรยาน 30 นาที 300 kcal").calories, 300);
+  assert.equal(ctx.parseExerciseText("วิ่ง 30 นาที").calories, 0);
+
+  const { context } = createControllerContext({});
+  const logged = [];
+  context.getUser = () => ({ line_user_id: "U1" });
+  context.getLatestWeight = () => 70;
+  context.logExercise = (...args) => logged.push(args);
+  context.sendFlexExerciseLog = () => {};
+  context.handleTextMessage("U1", "วิ่งลู่วิ่ง 45 นาที 350 แคล", "rt");
+  assert.equal(logged[0][2], 350, "typed calories win");
+  context.handleTextMessage("U1", "วิ่ง 45 นาที", "rt");
+  assert.equal(logged[1][2], 436, "otherwise MET 8.3 x 70 kg x 0.75 h");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -1806,6 +1860,7 @@ testSendAppointmentReminders();
 testAppointmentReminderSetting();
 testAppsScriptFilesLoadInAnyOrder();
 testClaspPushesEveryRuntimeFileAndNothingElse();
-console.log("Smoke tests passed (49/49)");
+testChatRoutingWithRealisticMessages();
+console.log("Smoke tests passed (50/50)");
 
 

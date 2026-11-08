@@ -168,6 +168,8 @@ function parseExerciseText(text) {
   var lower = s.toLowerCase();
   var act = detectExerciseActivity(lower);
   if (!act) return null;
+  // "กินข้าวหลังเดิน 30 นาที" is a meal: leave anything about eating/drinking to the AI classifier
+  if (/กิน|ทาน|ดื่ม|มื้อ|อาหาร|\beat\b|\bate\b|\bdrink/.test(lower)) return null;
 
   var work = lower;
   function take(re) {
@@ -175,6 +177,11 @@ function parseExerciseText(text) {
     if (m) work = work.replace(m[0], " ");
     return m;
   }
+
+  // Calories the user typed ("350 แคล", "300 kcal") win over the MET estimate
+  var calories = 0;
+  var kcal = take(/(\d+(?:\.\d+)?)\s*(?:kcal|แคลอรี่|แคลอรี|แคล|cal)(?![a-z])/);
+  if (kcal) calories = Math.round(parseFloat(kcal[1]));
 
   var minutes = 0, matched = false;
   var hr = take(/(\d+(?:\.\d+)?)\s*(?:ชั่วโมง|ชม\.?|hours?|hrs?|h)(?![a-z])/);
@@ -203,7 +210,7 @@ function parseExerciseText(text) {
   else if (/หนัก|เร็ว|vigorous|hard/.test(lower)) intensity = "vigorous";
   else if (/ปานกลาง|moderate/.test(lower)) intensity = "moderate";
 
-  if (minutes > 24 * 60 || dist > 500 || reps > 5000 || sets > 100 || weight > 500) return null;
+  if (minutes > 24 * 60 || dist > 500 || reps > 5000 || sets > 100 || weight > 500 || calories > 5000) return null;
 
   var name = work
     .replace(/วันนี้|เมื่อเช้า|เมื่อวาน|เช้านี้|เย็นนี้|เมื่อกี้|เพิ่ง|ไป|เบา|หนัก|ปานกลาง|\blight\b|\bmoderate\b|\bvigorous\b/g, " ")
@@ -220,7 +227,8 @@ function parseExerciseText(text) {
     sets: sets,
     reps: reps,
     weightKg: weight,
-    intensity: intensity
+    intensity: intensity,
+    calories: calories
   };
 }
 
