@@ -315,6 +315,69 @@
     </div>
   </div>
 
+  <!-- BLOOD PRESSURE ENTRY MODAL -->
+  <div class="modal-overlay" id="bp-modal">
+    <div class="modal-content modal-content--narrow">
+      <div class="modal-header">
+        <h2>❤️ บันทึกความดันโลหิต</h2>
+        <button type="button" class="close-modal-btn" onclick="toggleBloodPressureModal(false)" aria-label="ปิด">&times;</button>
+      </div>
+
+      <form id="bp-form" onsubmit="saveBloodPressure(event)">
+        <div class="bp-input-row">
+          <div class="form-group">
+            <label for="bp-sys">ตัวบน (SYS)</label>
+            <input type="number" id="bp-sys" oninput="updateBpLiveLevel()" class="form-control bp-big-input" inputmode="numeric" min="60" max="260" required placeholder="120">
+          </div>
+          <span class="bp-slash" aria-hidden="true">/</span>
+          <div class="form-group">
+            <label for="bp-dia">ตัวล่าง (DIA)</label>
+            <input type="number" id="bp-dia" oninput="updateBpLiveLevel()" class="form-control bp-big-input" inputmode="numeric" min="30" max="160" required placeholder="80">
+          </div>
+        </div>
+        <div id="bp-live-level" class="bp-live-level" aria-live="polite"></div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bp-pulse">ชีพจร (ครั้ง/นาที)</label>
+            <input type="number" id="bp-pulse" class="form-control" inputmode="numeric" min="30" max="220" placeholder="ไม่บังคับ">
+          </div>
+          <div class="form-group">
+            <label for="bp-period">ช่วงเวลา</label>
+            <select id="bp-period" class="form-control">
+              <option value="morning">ช่วงเช้า</option>
+              <option value="evening">ช่วงเย็น</option>
+              <option value="other">ช่วงอื่น</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="bp-measured-at">วันเวลาที่วัด</label>
+          <input type="datetime-local" id="bp-measured-at" class="form-control">
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="bp-arm">แขนที่วัด</label>
+            <select id="bp-arm" class="form-control">
+              <option value="">ไม่ระบุ</option>
+              <option value="left">ซ้าย</option>
+              <option value="right">ขวา</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="bp-note">หมายเหตุ</label>
+            <input type="text" id="bp-note" class="form-control" maxlength="300" placeholder="เช่น หลังกินยา">
+          </div>
+        </div>
+
+        <p class="form-hint mb-3">วิธีวัดให้แม่น: นั่งพัก 5 นาที หลังพิงพนัก เท้าวางราบ วัดซ้ำ 2 ครั้งห่างกัน 1 นาที</p>
+        <button type="submit" class="submit-btn">💾 บันทึกความดัน</button>
+      </form>
+    </div>
+  </div>
+
   <!-- CHATBOT WIDGET -->
   <div class="chat-fab" onclick="toggleChatPanel(true)">💬</div>
   <div class="chat-panel" id="chat-panel">

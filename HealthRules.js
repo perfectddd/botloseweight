@@ -293,6 +293,10 @@ function getClientHealthRulesScript() {
     "var HEALTH_LEVEL_RANK = " + JSON.stringify(HEALTH_LEVEL_RANK) + ";",
     classifyValue.toString(),
     classifyBloodPressure.toString(),
-    worseHealthLevel.toString()
+    worseHealthLevel.toString(),
+    // From BloodPressure.js (same global scope in Apps Script)
+    summarizeBloodPressure.toString(),
+    inferBloodPressurePeriod.toString(),
+    bloodPressurePeriodLabel.toString()
   ].join("\n");
 }

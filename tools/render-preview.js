@@ -24,6 +24,7 @@ function read(name) {
 function render() {
   const rules = vm.createContext({});
   vm.runInContext(read("HealthRules.js"), rules);
+  vm.runInContext(read("BloodPressure.js"), rules);
 
   let html = read("Dashboard.html");
   html = html.replace(/<\?!=\s*include\("([A-Za-z0-9_]+)"\);?\s*\?>/g, (m, name) => {

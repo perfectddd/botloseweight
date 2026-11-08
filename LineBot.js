@@ -895,3 +895,192 @@ function sendFlexBloodTestLog(lineUserId, bloodData, token, replyToken) {
   }
 }
 
+
+var BP_LEVEL_COLORS = {
+  ok: "#047857",
+  warn: "#92400E",
+  high: "#C2410C",
+  danger: "#B91C1C",
+  none: "#64748B"
+};
+
+/** Builds a LIFF/Web App link that opens the Dashboard on a given page. */
+function getLiffPageUrl(lineUserId, page) {
+  var url = getLiffUrl(lineUserId);
+  if (!page || url === "https://access.line.me") return url;
+  return url + (url.indexOf("?") >= 0 ? "&" : "?") + "page=" + encodeURIComponent(page);
+}
+
+function bpRow_(label, value, valueColor) {
+  return {
+    type: "box",
+    layout: "horizontal",
+    contents: [
+      { type: "text", text: label, size: "xs", color: "#64748B", flex: 5, wrap: true },
+      { type: "text", text: value, size: "xs", weight: "bold", color: valueColor || "#1E293B", align: "end", flex: 4, wrap: true }
+    ]
+  };
+}
+
+/**
+ * Flex card sent after a blood pressure reading is saved.
+ * @param {Object} reading {systolic, diastolic, pulse, level, label, isCrisis, period}
+ * @param {Object} overview result of getBloodPressureOverview() (may be null)
+ */
+function buildBloodPressureLogFlex(lineUserId, reading, overview) {
+  var color = BP_LEVEL_COLORS[reading.level] || BP_LEVEL_COLORS.none;
+  var bodyContents = [
+    {
+      type: "box",
+      layout: "baseline",
+      spacing: "sm",
+      contents: [
+        { type: "text", text: reading.systolic + "/" + reading.diastolic, size: "3xl", weight: "bold", color: "#1E293B", flex: 0 },
+        { type: "text", text: "mmHg", size: "sm", color: "#64748B", flex: 0 }
+      ]
+    },
+    {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: color + "1F",
+      cornerRadius: "md",
+      paddingAll: "8px",
+      contents: [
+        { type: "text", text: reading.label, size: "sm", weight: "bold", color: color, wrap: true }
+      ]
+    },
+    { type: "separator", color: "#F1F5F9", margin: "md" }
+  ];
+
+  if (reading.pulse > 0) bodyContents.push(bpRow_("ชีพจร", reading.pulse + " ครั้ง/นาที"));
+  bodyContents.push(bpRow_("ช่วงเวลาที่วัด", bloodPressurePeriodLabel(reading.period)));
+
+  var prev = overview && overview.previous;
+  if (prev) {
+    var dSys = reading.systolic - prev.systolic;
+    var dDia = reading.diastolic - prev.diastolic;
+    var fmt = function(n) { return (n > 0 ? "↑" : n < 0 ? "↓" : "") + Math.abs(n); };
+    bodyContents.push(bpRow_("เทียบครั้งก่อน (" + prev.systolic + "/" + prev.diastolic + ")", fmt(dSys) + " / " + fmt(dDia)));
+  }
+
+  var avg = overview && overview.avg7;
+  if (avg && avg.count >= 2) {
+    bodyContents.push(bpRow_(
+      "เฉลี่ย 7 วัน (" + avg.count + " ครั้ง)",
+      avg.systolic + "/" + avg.diastolic,
+      avg.aboveHomeThreshold ? BP_LEVEL_COLORS.high : BP_LEVEL_COLORS.ok
+    ));
+    bodyContents.push({
+      type: "text",
+      text: avg.aboveHomeThreshold
+        ? "ค่าเฉลี่ยที่วัดเองที่บ้านสูงกว่าเกณฑ์ 135/85 ควรปรึกษาแพทย์"
+        : "ค่าเฉลี่ยที่วัดเองที่บ้านต่ำกว่าเกณฑ์ 135/85",
+      size: "xxs",
+      color: "#64748B",
+      wrap: true
+    });
+  }
+
+  if (reading.isCrisis) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#FEE2E2",
+      cornerRadius: "md",
+      paddingAll: "10px",
+      margin: "md",
+      contents: [
+        { type: "text", text: "⚠️ ความดันสูงมาก", weight: "bold", size: "sm", color: "#B91C1C" },
+        {
+          type: "text",
+          text: "นั่งพัก 5 นาทีแล้ววัดซ้ำ หากยังสูงเกิน 180/110 หรือมีอาการปวดหัวรุนแรง แน่นหน้าอก เหนื่อยหอบ ตามัว แขนขาอ่อนแรง พูดไม่ชัด ให้ไปโรงพยาบาลหรือโทร 1669 ทันที",
+          size: "xs",
+          color: "#7F1D1D",
+          wrap: true
+        }
+      ]
+    });
+  }
+
+  return {
+    type: "flex",
+    altText: "❤️ ความดัน " + reading.systolic + "/" + reading.diastolic + " · " + reading.label,
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        contents: [
+          { type: "text", text: "❤️ บันทึกความดันโลหิตแล้ว", weight: "bold", size: "sm", color: color },
+          { type: "text", text: "เกณฑ์สมาคมความดันโลหิตสูงแห่งประเทศไทย", size: "xxs", color: "#94A3B8" }
+        ]
+      },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: bodyContents },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        contents: [
+          {
+            type: "button",
+            style: "link",
+            height: "sm",
+            action: { type: "uri", label: "📈 ดูกราฟความดัน", uri: getLiffPageUrl(lineUserId, "health") }
+          }
+        ]
+      }
+    }
+  };
+}
+
+function sendFlexBloodPressureLog(lineUserId, reading, overview, replyToken) {
+  return sendLineMessage(lineUserId, replyToken, buildBloodPressureLogFlex(lineUserId, reading, overview));
+}
+
+/** Confirmation card for a reading read by AI from a BP monitor photo. */
+function buildBloodPressureConfirmFlex(reading, token) {
+  var cls = classifyBloodPressure(reading.systolic, reading.diastolic);
+  var color = BP_LEVEL_COLORS[cls.level] || BP_LEVEL_COLORS.none;
+  var body = [
+    { type: "text", text: "AI อ่านค่าจากหน้าจอเครื่องวัดได้ดังนี้ กรุณาตรวจว่าตรงกับเครื่องก่อนยืนยัน", size: "xs", color: "#475569", wrap: true },
+    { type: "separator", color: "#F1F5F9" },
+    bpRow_("ความดันตัวบน (SYS)", reading.systolic + " mmHg"),
+    bpRow_("ความดันตัวล่าง (DIA)", reading.diastolic + " mmHg"),
+    bpRow_("ชีพจร (PULSE)", reading.pulse > 0 ? reading.pulse + " ครั้ง/นาที" : "-"),
+    bpRow_("ระดับ", cls.label, color),
+    { type: "text", text: "ถ้าตัวเลขไม่ถูก ให้กดยกเลิก แล้วพิมพ์เอง เช่น ความดัน 135/85 ชีพจร 72", size: "xxs", color: "#94A3B8", wrap: true }
+  ];
+  return {
+    type: "flex",
+    altText: "❤️ ยืนยันค่าความดัน " + reading.systolic + "/" + reading.diastolic,
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        contents: [{ type: "text", text: "❤️ ยืนยันค่าความดันจากรูป", weight: "bold", size: "sm", color: color }]
+      },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: body },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          {
+            type: "button", style: "primary", color: "#00B900", height: "sm",
+            action: { type: "postback", label: "✅ ถูกต้อง บันทึก", data: "action=approve_bp&token=" + token, displayText: "✅ ยืนยันบันทึกความดัน" }
+          },
+          {
+            type: "button", style: "secondary", height: "sm",
+            action: { type: "postback", label: "❌ ยกเลิก", data: "action=cancel_bp&token=" + token, displayText: "❌ ยกเลิก" }
+          }
+        ]
+      }
+    }
+  };
+}
+
+function sendFlexBloodPressureConfirm(lineUserId, reading, token, replyToken) {
+  return sendLineMessage(lineUserId, replyToken, buildBloodPressureConfirmFlex(reading, token));
+}

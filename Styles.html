@@ -1108,6 +1108,70 @@
     .bg-violet { background-color: var(--color-violet); }
     .bg-blue { background-color: var(--color-blue); }
 
+    /* ---- Blood pressure ---- */
+    .bp-latest { margin-bottom: var(--space-3); }
+    .bp-latest__main { display: flex; align-items: baseline; gap: 6px; }
+    .bp-latest__value {
+      font-family: 'Outfit', sans-serif;
+      font-size: 40px;
+      font-weight: 700;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .bp-latest__unit { font-size: 12px; color: var(--text-secondary); }
+    .bp-latest__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 4px; }
+    .bp-alert {
+      margin-top: var(--space-2);
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--level-danger-bg);
+      color: var(--level-danger);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.5;
+    }
+    .bp-avg-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: var(--space-2);
+      margin-bottom: var(--space-3);
+    }
+    .bp-avg {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 8px 4px;
+      border-radius: var(--radius-md);
+      background: var(--surface-soft);
+      border: 1px solid var(--border-subtle);
+      text-align: center;
+    }
+    .bp-avg span { font-size: 11px; color: var(--text-secondary); font-weight: 600; }
+    .bp-avg strong { font-family: 'Outfit', sans-serif; font-size: 17px; font-variant-numeric: tabular-nums; }
+    .bp-avg small { font-size: 10px; color: var(--text-secondary); }
+    .bp-avg--ok { background: var(--level-ok-bg); border-color: transparent; }
+    .bp-avg--high { background: var(--level-high-bg); border-color: transparent; }
+    .bp-avg--high strong { color: var(--level-high); }
+    .bp-log { display: flex; align-items: center; gap: 10px; }
+    .bp-log__main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .bp-log__main strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+    .bp-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--level-none); }
+    .bp-dot--ok { background: var(--level-ok); }
+    .bp-dot--warn { background: #F59E0B; }
+    .bp-dot--high { background: var(--level-high); }
+    .bp-dot--danger { background: var(--level-danger); }
+    .bp-input-row { display: flex; align-items: flex-end; gap: 8px; }
+    .bp-input-row .form-group { flex: 1; }
+    .bp-slash { font-size: 28px; color: var(--text-secondary); padding-bottom: 22px; }
+    .form-control.bp-big-input {
+      font-family: 'Outfit', sans-serif;
+      font-size: 26px;
+      font-weight: 700;
+      text-align: center;
+      padding: 10px;
+    }
+    .bp-live-level { min-height: 24px; margin: -6px 0 10px; text-align: center; }
+
     /* ---- Blood test photo upload + AI review ---- */
     .upload-cta {
       display: flex;

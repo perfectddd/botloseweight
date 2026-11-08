@@ -4,16 +4,30 @@
       <p>ความดันโลหิตและผลตรวจเลือด</p>
     </div>
 
-    <!-- BLOOD PRESSURE (placeholder until phase 1) -->
+    <!-- BLOOD PRESSURE -->
     <div class="glass-card">
       <div class="card-head">
         <h3 class="card-title">❤️ ความดันโลหิต</h3>
-        <span class="chip chip--none">เร็ว ๆ นี้</span>
+        <button type="button" class="btn btn--sm btn--primary" onclick="openBloodPressureModal()">➕ บันทึกความดัน</button>
       </div>
-      <p class="text-muted text-sm">
-        เร็ว ๆ นี้จะบันทึกได้โดยพิมพ์ในแชต เช่น <strong>ความดัน 135/85 ชีพจร 72</strong>
-        หรือส่งรูปหน้าจอเครื่องวัด แล้วดูกราฟแนวโน้มได้ในหน้านี้
+
+      <div id="bp-latest" class="bp-latest">
+        <div class="empty-message">
+          ยังไม่มีข้อมูลความดัน<br>
+          <span class="text-11">พิมพ์ในแชต LINE เช่น <strong>ความดัน 135/85 ชีพจร 72</strong> หรือส่งรูปหน้าจอเครื่องวัด</span>
+        </div>
+      </div>
+
+      <div id="bp-averages" class="bp-avg-grid is-hidden"></div>
+
+      <div id="bp-chart-wrap" class="chart-container chart-container--sm is-hidden">
+        <canvas id="bpChart" aria-label="กราฟความดันโลหิต 30 วัน" role="img"></canvas>
+      </div>
+      <p id="bp-chart-note" class="text-muted text-xs mt-1 is-hidden">
+        เส้นประคือเกณฑ์ความดันสูงสำหรับการวัดเองที่บ้าน (135/85)
       </p>
+
+      <div id="bp-history" class="log-list log-list--compact mt-3"></div>
     </div>
 
     <!-- BLOOD TESTS -->

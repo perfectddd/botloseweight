@@ -293,7 +293,7 @@ function testClassifyBloodPressure() {
 }
 
 function testClientHealthRulesScriptMatchesServer() {
-  const server = load("HealthRules.js", { console });
+  const server = load("BloodPressure.js", load("HealthRules.js", { console }));
   const client = vm.createContext({});
   vm.runInContext(server.getClientHealthRulesScript(), client);
   [["ldl", 150], ["hdl", 45, { gender: "female" }], ["egfr", 50], ["sugar", 0]].forEach(args => {
@@ -400,6 +400,199 @@ function testAnalyzeBloodTestImage() {
   assert.equal(context.normalizeLabDate("2 พ.ย. 69"), "");
 }
 
+function loadBpContext(extra) {
+  const ctx = Object.assign({ console, Logger: { log() {} } }, extra || {});
+  load("HealthRules.js", ctx);
+  load("BloodPressure.js", ctx);
+  return ctx;
+}
+
+function validateFlexNode(node, pathLabel) {
+  assert.equal(Object.prototype.hasOwnProperty.call(node, "children"), false, pathLabel + " must not have children");
+  if (node.type === "box") {
+    assert.ok(Array.isArray(node.contents) && node.contents.length > 0, "Box at " + pathLabel + " needs non-empty contents");
+    node.contents.forEach((c, i) => validateFlexNode(c, pathLabel + ".contents[" + i + "]"));
+  }
+  if (node.type === "text") assert.ok(String(node.text).length > 0, "empty text at " + pathLabel);
+}
+
+function testParseBloodPressureText() {
+  const ctx = loadBpContext();
+  const p = t => {
+    const r = ctx.parseBloodPressureText(t);
+    return r ? JSON.parse(JSON.stringify(r)) : null;
+  };
+
+  assert.deepEqual(p("ความดัน 135/85 ชีพจร 72"), { systolic: 135, diastolic: 85, pulse: 72, period: "" });
+  assert.deepEqual(p("BP 135/85 72"), { systolic: 135, diastolic: 85, pulse: 72, period: "" });
+  assert.deepEqual(p("135/85/72"), { systolic: 135, diastolic: 85, pulse: 72, period: "" });
+  assert.deepEqual(p("135/85 72"), { systolic: 135, diastolic: 85, pulse: 72, period: "" });
+  assert.deepEqual(p("128 / 82"), { systolic: 128, diastolic: 82, pulse: 0, period: "" });
+  assert.deepEqual(p("เช้านี้ 128/82"), { systolic: 128, diastolic: 82, pulse: 0, period: "morning" });
+  assert.deepEqual(p("ความดันก่อนนอน 140/90 pulse 80"), { systolic: 140, diastolic: 90, pulse: 80, period: "evening" });
+  assert.deepEqual(p("ความดัน 120/80 mmHg"), { systolic: 120, diastolic: 80, pulse: 0, period: "" });
+
+  // Not blood pressure (left for the AI classifier)
+  assert.equal(p("ข้าวผัด 1/2 จาน"), null);
+  assert.equal(p("วันที่ 12/11 กินส้มตำ"), null);
+  assert.equal(p("นัดหมอ 15/12/2569"), null);
+  assert.equal(p("กินข้าวมันไก่ 450 kcal"), null);
+  assert.equal(p("ความดัน 80/120"), null, "systolic must exceed diastolic");
+  assert.equal(p("ความดัน 300/90"), null, "out of range");
+  assert.equal(p("ความดัน 135/85 ชีพจร 300"), null, "pulse out of range");
+}
+
+function testValidateAndSummarizeBloodPressure() {
+  const ctx = loadBpContext();
+  assert.equal(ctx.validateBloodPressure("135", "85", "").ok, true);
+  assert.equal(ctx.validateBloodPressure(135, 85, "").reading.pulse, 0);
+  assert.equal(ctx.validateBloodPressure(85, 135).ok, false);
+  assert.equal(ctx.validateBloodPressure("", 80).ok, false);
+
+  // 07:30 Thai time = 00:30 UTC; 20:00 Thai = 13:00 UTC; 14:00 Thai = 07:00 UTC
+  assert.equal(ctx.inferBloodPressurePeriod(new Date("2026-11-08T00:30:00Z")), "morning");
+  assert.equal(ctx.inferBloodPressurePeriod(new Date("2026-11-08T13:00:00Z")), "evening");
+  assert.equal(ctx.inferBloodPressurePeriod(new Date("2026-11-08T07:00:00Z")), "other");
+  assert.equal(ctx.normalizeBloodPressurePeriod("EVENING", new Date()), "evening");
+  assert.equal(ctx.normalizeBloodPressurePeriod("xx", new Date("2026-11-08T00:30:00Z")), "morning");
+
+  const now = Date.parse("2026-11-08T12:00:00Z");
+  const day = 86400000;
+  const readings = [
+    { systolic: 150, diastolic: 95, pulse: 80, period: "morning", time: now - 10 * day }, // outside 7 days
+    { systolic: 140, diastolic: 88, pulse: 76, period: "morning", time: now - 3 * day },
+    { systolic: 132, diastolic: 84, pulse: 0, period: "evening", time: now - 2 * day },
+    { systolic: 136, diastolic: 86, pulse: 70, period: "morning", time: now - 1 * day }
+  ];
+  const sum = JSON.parse(JSON.stringify(ctx.summarizeBloodPressure(readings.slice().reverse(), now)));
+  assert.equal(sum.latest.systolic, 136);
+  assert.equal(sum.previous.systolic, 132);
+  assert.equal(sum.avg7.count, 3);
+  assert.equal(sum.avg7.systolic, 136);
+  assert.equal(sum.avg7.diastolic, 86);
+  assert.equal(sum.avg7.pulse, 73, "pulse average ignores missing pulse");
+  assert.equal(sum.avg7.aboveHomeThreshold, true);
+  assert.equal(sum.morningAvg7.count, 2);
+  assert.equal(sum.eveningAvg7.systolic, 132);
+  assert.equal(ctx.summarizeBloodPressure([], now).avg7, null);
+}
+
+function testLogBloodPressureWritesRowUnderLock() {
+  let lockHeld = false;
+  let appended = null;
+  const sheet = {
+    getLastColumn: () => 12,
+    getRange: () => ({ getValues: () => [ctxHeaders] }),
+    appendRow(row) {
+      assert.equal(lockHeld, true, "row must be written while holding the lock");
+      appended = row;
+    }
+  };
+  const ctx = loadBpContext({
+    LockService: { getScriptLock: () => ({ waitLock() { lockHeld = true; }, releaseLock() { lockHeld = false; } }) },
+    Utilities: { formatDate: () => "08 Nov" }
+  });
+  load("Db.js", ctx);
+  const ctxHeaders = ctx.BLOOD_PRESSURE_HEADERS;
+  ctx.getSpreadsheet = () => ({ getSheetByName: () => sheet });
+  ctx.updateDatabaseSchema = () => {};
+
+  const saved = ctx.logBloodPressure("\"U1\"", { systolic: "182", diastolic: 100, pulse: 88, period: "evening", arm: "left", source: "text" });
+  assert.equal(lockHeld, false);
+  const row = Object.fromEntries(ctxHeaders.map((h, i) => [h, appended[i]]));
+  assert.equal(row.line_user_id, "U1");
+  assert.equal(row.systolic, 182);
+  assert.equal(row.diastolic, 100);
+  assert.equal(row.pulse, 88);
+  assert.equal(row.period, "evening");
+  assert.equal(row.arm, "left");
+  assert.equal(row.source, "text");
+  assert.equal(saved.key === undefined, true);
+  assert.equal(saved.isCrisis, true);
+  assert.equal(saved.level, "danger");
+
+  assert.throws(() => ctx.logBloodPressure("U1", { systolic: 80, diastolic: 120 }), /มากกว่า/);
+  assert.throws(() => ctx.logBloodPressure("", { systolic: 120, diastolic: 80 }));
+
+  // Nutrition: a high 7-day home average lowers the sodium target
+  const t = ctx.getNutritionTargets({ health_conditions: "" }, null, 2000,
+    { avg7: { count: 3, aboveHomeThreshold: true } });
+  assert.equal(t.sodium, 1500);
+  assert.equal(t.sodiumSource, "bp_trend");
+  assert.equal(ctx.getNutritionTargets({ health_conditions: "" }, null, 2000,
+    { avg7: { count: 2, aboveHomeThreshold: true } }).sodium, 2000, "needs at least 3 readings");
+}
+
+function testBloodPressureTextAndPostbackRouting() {
+  const { context, calls } = createControllerContext({});
+  load("HealthRules.js", context);
+  load("BloodPressure.js", context);
+  let aiCalls = 0;
+  const logged = [];
+  const sent = [];
+  const cache = {};
+  context.analyzeUserInput = () => { aiCalls++; return { type: "blood_pressure", systolic: 145, diastolic: 92, pulse: 0, period: "morning" }; };
+  context.logBloodPressure = (uid, data) => {
+    logged.push(data);
+    return Object.assign({ level: "high", label: "x", isCrisis: false }, data);
+  };
+  context.getBloodPressureOverview = () => ({ avg7: null, previous: null });
+  context.sendFlexBloodPressureLog = (...args) => sent.push(args);
+  context.CacheService = { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) };
+
+  context.handleTextMessage("U1", "ความดัน 135/85 ชีพจร 72", "rt1");
+  assert.equal(aiCalls, 0, "regex fast path must not call Gemini");
+  assert.equal(logged[0].systolic, 135);
+  assert.equal(logged[0].source, "text");
+  assert.equal(sent.length, 1);
+
+  context.handleTextMessage("U1", "ความดันเช้านี้ตัวบน 145 ตัวล่าง 92", "rt2");
+  assert.equal(aiCalls, 1);
+  assert.equal(logged[1].systolic, 145);
+  assert.equal(logged[1].period, "morning");
+  assert.equal(logged[1].source, "text_ai");
+  assert.equal(calls.food.length, 0, "BP must not be logged as food");
+
+  cache["pending_bp_tok1"] = JSON.stringify({ systolic: 128, diastolic: 82, pulse: 70 });
+  context.handlePostbackEvent("U1", "action=approve_bp&token=tok1", "rt3");
+  assert.equal(logged[2].systolic, 128);
+  assert.equal(logged[2].source, "image_scan");
+  assert.equal(cache["pending_bp_tok1"], undefined, "token is single-use");
+
+  // Blood test approval passes a data object (regression: positional args saved zeros)
+  let btArgs = null;
+  context.logBloodTest = (...args) => { btArgs = args; };
+  cache["pending_bt_tok2"] = JSON.stringify({ image_type: "blood_test", sugar: 104, ldl: 140, test_date: "02/11/2569" });
+  context.handlePostbackEvent("U1", "action=approve_blood_test&token=tok2", "rt4");
+  assert.equal(btArgs.length, 2);
+  assert.equal(btArgs[1].sugar, 104);
+  assert.equal(btArgs[1].ldl, 140);
+  assert.equal(btArgs[1].test_date, "2026-11-02");
+  assert.equal(btArgs[1].source, "image_scan");
+}
+
+function testBloodPressureFlexSchema() {
+  const ctx = loadBpContext({ PropertiesService: { getScriptProperties: () => ({ getProperty: () => "LIFF_123" }) } });
+  load("LineBot.js", ctx);
+  const reading = Object.assign({ systolic: 185, diastolic: 112, pulse: 90, period: "morning" }, ctx.classifyBloodPressure(185, 112));
+  const overview = {
+    previous: { systolic: 150, diastolic: 95 },
+    avg7: { systolic: 150, diastolic: 96, count: 4, aboveHomeThreshold: true }
+  };
+  const msg = ctx.buildBloodPressureLogFlex("U1", reading, overview);
+  assert.equal(msg.type, "flex");
+  ["header", "body", "footer"].forEach(k => validateFlexNode(msg.contents[k], k));
+  const flat = JSON.stringify(msg);
+  assert.match(flat, /185\/112/);
+  assert.match(flat, /1669/, "crisis advice must be shown");
+  assert.match(flat, /page=health/);
+
+  const confirm = ctx.buildBloodPressureConfirmFlex({ systolic: 128, diastolic: 82, pulse: 0 }, "tok");
+  ["header", "body", "footer"].forEach(k => validateFlexNode(confirm.contents[k], k));
+  assert.match(JSON.stringify(confirm), /action=approve_bp&token=tok/);
+  assert.equal(ctx.getLiffPageUrl("U1", "health"), "https://liff.line.me/LIFF_123?userId=U1&page=health");
+}
+
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -414,6 +607,11 @@ testClientHealthRulesScriptMatchesServer();
 testDashboardTemplateAssembles();
 testDoGetPassesWhitelistedPage();
 testAnalyzeBloodTestImage();
-console.log("Smoke tests passed (14/14)");
+testParseBloodPressureText();
+testValidateAndSummarizeBloodPressure();
+testLogBloodPressureWritesRowUnderLock();
+testBloodPressureTextAndPostbackRouting();
+testBloodPressureFlexSchema();
+console.log("Smoke tests passed (19/19)");
 
 

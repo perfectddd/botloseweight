@@ -7,6 +7,11 @@
 // Global cache to avoid opening the spreadsheet multiple times in the same request
 var _cachedSpreadsheet = null;
 var _sheetDataCache = {};
+
+var BLOOD_PRESSURE_HEADERS = [
+  "timestamp", "line_user_id", "measured_at", "systolic", "diastolic", "pulse",
+  "period", "arm", "position", "irregular_heartbeat", "source", "note"
+];
 function getSpreadsheet() {
   if (_cachedSpreadsheet) return _cachedSpreadsheet;
   try {
@@ -69,9 +74,10 @@ function initializeDatabase() {
       "timestamp", "line_user_id", "patient_name", "hospital_name",
       "appointment_date", "appointment_time", "department", "queue_number",
       "note", "created_at_str", "status"
-    ]
+    ],
+    "BloodPressureLogs": BLOOD_PRESSURE_HEADERS
   };
-  
+
   for (var sheetName in sheetsConfig) {
     var sheet = ss.getSheetByName(sheetName);
     if (!sheet) {
@@ -214,6 +220,14 @@ function updateDatabaseSchema() {
       appointmentsSheet.appendRow(aptHeaders);
       appointmentsSheet.getRange(1, 1, 1, aptHeaders.length).setFontWeight("bold");
       appointmentsSheet.setFrozenRows(1);
+    }
+
+    // Ensure BloodPressureLogs sheet exists
+    if (!ss.getSheetByName("BloodPressureLogs")) {
+      var bpSheet = ss.insertSheet("BloodPressureLogs");
+      bpSheet.appendRow(BLOOD_PRESSURE_HEADERS);
+      bpSheet.getRange(1, 1, 1, BLOOD_PRESSURE_HEADERS.length).setFontWeight("bold");
+      bpSheet.setFrozenRows(1);
     }
   } catch (err) {
     Logger.log("Failed to update database schema: " + err.message);
@@ -771,7 +785,8 @@ function getDailySummary(lineUserId) {
   var target = parseInt(user.daily_calorie_target || 2000);
   var calorieHistory = get7DayCalorieHistory(lineUserId, foodLogs, exerciseLogs);
   var bloodTest = getLatestBloodTest(lineUserId);
-  var nutritionTargets = getNutritionTargets(user, bloodTest, target);
+  var bloodPressure = getBloodPressureOverview(lineUserId);
+  var nutritionTargets = getNutritionTargets(user, bloodTest, target, bloodPressure);
   
   return {
     user: {
@@ -810,7 +825,8 @@ function getDailySummary(lineUserId) {
     exerciseList: todayExerciseList,
     weightHistory: userWeightLogs,
     calorieHistory: calorieHistory,
-    bloodTest: bloodTest
+    bloodTest: bloodTest,
+    bloodPressure: bloodPressure
   };
 }
 
@@ -1100,7 +1116,7 @@ function getLatestBloodTest(lineUserId) {
  * Kidney-related potassium/phosphorus limits remain monitor-only unless a clinician
  * has supplied explicit targets in a future profile field.
  */
-function getNutritionTargets(user, bloodTest, calorieTarget) {
+function getNutritionTargets(user, bloodTest, calorieTarget, bloodPressure) {
   var conditions = String(user.health_conditions || "").toLowerCase();
   var targets = {
     sugar: 24,
@@ -1115,6 +1131,10 @@ function getNutritionTargets(user, bloodTest, calorieTarget) {
   if (conditions.indexOf("hypertension") >= 0 || conditions.indexOf("ความดัน") >= 0) {
     targets.sodium = 1500;
     targets.sodiumSource = "hypertension_rule";
+  } else if (bloodPressure && bloodPressure.avg7 && bloodPressure.avg7.count >= 3 && bloodPressure.avg7.aboveHomeThreshold) {
+    // Home readings averaging >= 135/85 over the past week (at least 3 readings)
+    targets.sodium = 1500;
+    targets.sodiumSource = "bp_trend";
   }
   if (conditions.indexOf("kidney") >= 0 || conditions.indexOf("ไต") >= 0 || (bloodTest && bloodTest.egfr > 0 && bloodTest.egfr < 60)) {
     targets.potassiumMode = "monitor_clinician_target_required";
@@ -1239,4 +1259,100 @@ function getAppointments(lineUserId) {
 function deleteAppointment(lineUserId, rowIndex) {
   lineUserId = sanitizeUserId(lineUserId);
   return deleteLogEntry("Appointments", rowIndex, lineUserId);
+}
+
+/**
+ * Logs a blood pressure reading.
+ * data: {systolic, diastolic, pulse?, measured_at?, period?, arm?, position?,
+ *        irregular_heartbeat?, source?, note?}
+ * @return {Object} the stored reading (see toBloodPressureReading_)
+ */
+function logBloodPressure(lineUserId, data) {
+  lineUserId = sanitizeUserId(lineUserId);
+  if (!lineUserId) throw new Error("Missing LINE user ID");
+  data = data || {};
+  var v = validateBloodPressure(data.systolic, data.diastolic, data.pulse);
+  if (!v.ok) throw new Error(v.reason);
+
+  var measuredAt = parseSafeDate(data.measured_at) || new Date();
+  if (measuredAt.getTime() > Date.now() + 5 * 60 * 1000) measuredAt = new Date();
+
+  var record = {
+    "timestamp": new Date(),
+    "line_user_id": lineUserId,
+    "measured_at": measuredAt,
+    "systolic": v.reading.systolic,
+    "diastolic": v.reading.diastolic,
+    "pulse": v.reading.pulse || "",
+    "period": normalizeBloodPressurePeriod(data.period, measuredAt),
+    "arm": data.arm === "left" || data.arm === "right" ? data.arm : "",
+    "position": ["sit", "stand", "lie"].indexOf(data.position) >= 0 ? data.position : "",
+    "irregular_heartbeat": data.irregular_heartbeat ? true : "",
+    "source": String(data.source || "manual").substring(0, 30),
+    "note": String(data.note || "").substring(0, 300)
+  };
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    updateDatabaseSchema();
+    var sheet = getSpreadsheet().getSheetByName("BloodPressureLogs");
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var row = headers.map(function(h) { return record.hasOwnProperty(h) ? record[h] : ""; });
+    sheet.appendRow(row);
+    delete _sheetDataCache["BloodPressureLogs"];
+  } finally {
+    lock.releaseLock();
+  }
+  return toBloodPressureReading_(record, null);
+}
+
+function toBloodPressureReading_(row, rowIndex) {
+  var when = parseSafeDate(row.measured_at) || parseSafeDate(row.timestamp) || new Date();
+  var sys = parseFloat(row.systolic) || 0;
+  var dia = parseFloat(row.diastolic) || 0;
+  var cls = classifyBloodPressure(sys, dia);
+  return {
+    id: rowIndex,
+    systolic: sys,
+    diastolic: dia,
+    pulse: parseFloat(row.pulse) || 0,
+    period: normalizeBloodPressurePeriod(row.period, when),
+    source: row.source || "manual",
+    note: row.note || "",
+    irregular: row.irregular_heartbeat === true || String(row.irregular_heartbeat).toLowerCase() === "true",
+    time: when.getTime(),
+    dateLabel: Utilities.formatDate(when, "GMT+7", "dd MMM"),
+    timeLabel: Utilities.formatDate(when, "GMT+7", "dd MMM HH:mm"),
+    level: cls.level,
+    label: cls.label,
+    isCrisis: cls.isCrisis
+  };
+}
+
+/** Readings for one user within the past `days` days, oldest first. */
+function getBloodPressureReadings(lineUserId, days) {
+  lineUserId = sanitizeUserId(lineUserId);
+  var since = Date.now() - (days || 30) * 24 * 60 * 60 * 1000;
+  var rows = getSheetDataAsJson("BloodPressureLogs");
+  var list = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (sanitizeUserId(rows[i].line_user_id) !== lineUserId) continue;
+    var reading = toBloodPressureReading_(rows[i], rows[i]._rowIndex);
+    if (reading.systolic > 0 && reading.diastolic > 0 && reading.time >= since) list.push(reading);
+  }
+  list.sort(function(a, b) { return a.time - b.time; });
+  return list;
+}
+
+/** Summary + 30-day history used by the dashboard, Flex messages and nutrition targets. */
+function getBloodPressureOverview(lineUserId) {
+  var history = getBloodPressureReadings(lineUserId, 30);
+  var summary = summarizeBloodPressure(history);
+  summary.history = history;
+  return summary;
+}
+
+function deleteBloodPressure(lineUserId, rowIndex) {
+  return deleteLogEntry("BloodPressureLogs", rowIndex, lineUserId);
 }

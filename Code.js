@@ -241,9 +241,30 @@ function handleTextMessage(lineUserId, text, replyToken) {
     return;
   }
   
+  // Blood pressure fast path: "ความดัน 135/85 ชีพจร 72", "135/85/72" (no Gemini call needed)
+  var bp = parseBloodPressureText(text);
+  if (bp) {
+    handleBloodPressureLog(lineUserId, bp, "text", replyToken);
+    return;
+  }
+
   // Call Gemini once to classify and parse everything (prevents timeouts)
   var result = analyzeUserInput(text);
-  
+
+  if (result.type === "blood_pressure") {
+    var checked = validateBloodPressure(result.systolic, result.diastolic, result.pulse);
+    if (!checked.ok) {
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "⚠️ " + checked.reason + "\n\nตัวอย่างการพิมพ์: ความดัน 135/85 ชีพจร 72"
+      });
+      return;
+    }
+    checked.reading.period = result.period || "";
+    handleBloodPressureLog(lineUserId, checked.reading, "text_ai", replyToken);
+    return;
+  }
+
   if (result.type === "weight") {
     // Log weight
     var weight = result.weight;
@@ -343,6 +364,19 @@ function handleImageMessage(lineUserId, messageId, replyToken) {
       // Send interactive Flex Message with Approve / Cancel buttons
       sendFlexBloodTestLog(lineUserId, analysisResult, token, replyToken);
       
+    } else if (analysisResult.image_type === "bp_monitor") {
+      var bpCheck = validateBloodPressure(analysisResult.systolic, analysisResult.diastolic, analysisResult.pulse);
+      if (!bpCheck.ok) {
+        sendLineMessage(lineUserId, replyToken, {
+          type: "text",
+          text: "⚠️ อ่านค่าจากหน้าจอเครื่องวัดได้ไม่ชัด (" + bpCheck.reason + ")\n\nลองถ่ายใหม่ให้เห็นตัวเลขชัด ๆ หรือพิมพ์เอง เช่น ความดัน 135/85 ชีพจร 72"
+        });
+        return;
+      }
+      var bpToken = Utilities.getUuid().substring(0, 8);
+      CacheService.getScriptCache().put("pending_bp_" + bpToken, JSON.stringify(bpCheck.reading), 21600);
+      sendFlexBloodPressureConfirm(lineUserId, bpCheck.reading, bpToken, replyToken);
+
     } else if (analysisResult.image_type === "exercise") {
       var exerciseData = {
         name: analysisResult.name || "ออกกำลังกายจากรูปภาพ",
@@ -496,30 +530,12 @@ function handlePostbackEvent(lineUserId, postbackData, replyToken) {
       }
       
       var btData = JSON.parse(cachedBt);
-      logBloodTest(
-        lineUserId,
-        btData.sugar || 0,
-        btData.cholesterol || 0,
-        btData.triglycerides || 0,
-        btData.hdl || 0,
-        btData.ldl || 0,
-        btData.uric_acid || 0,
-        btData.bun || 0,
-        btData.creatinine || 0,
-        btData.test_date || "",
-        "image_scan",
-        0,
-        btData.hba1c || 0,
-        btData.egfr || 0,
-        btData.potassium || 0,
-        btData.phosphorus || 0,
-        btData.ast || 0,
-        btData.alt || 0,
-        btData.hemoglobin || 0,
-        btData.wbc || 0,
-        btData.platelets || 0,
-        "บันทึกผ่านการสแกนภาพใบผลตรวจ"
-      );
+      // logBloodTest takes a data object (it previously received positional
+      // arguments here, which saved every value as 0).
+      var btRecord = normalizeBloodTestOcr(btData).data;
+      btRecord.source = "image_scan";
+      btRecord.notes = "บันทึกผ่านการสแกนภาพใบผลตรวจ";
+      logBloodTest(lineUserId, btRecord);
       CacheService.getScriptCache().remove("pending_bt_" + token);
       
       sendLineMessage(lineUserId, replyToken, {
@@ -527,6 +543,25 @@ function handlePostbackEvent(lineUserId, postbackData, replyToken) {
         text: "✅ บันทึกข้อมูลผลการตรวจเลือดเข้าสู่ระบบเรียบร้อยแล้วครับ!\n\nระบบจะนำค่าเคมีเหล่านี้ไปประมวลผลคำแนะนำทางโภชนาการสำหรับคุณโดยอัตโนมัติครับ"
       });
       
+    } else if (action === "approve_bp") {
+      var cachedBp = token ? CacheService.getScriptCache().get("pending_bp_" + token) : null;
+      if (!cachedBp) {
+        sendLineMessage(lineUserId, replyToken, {
+          type: "text",
+          text: "⚠️ ค่าความดันนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ (ส่งรูปใหม่ หรือพิมพ์ เช่น ความดัน 135/85 ได้เลย)"
+        });
+        return;
+      }
+      CacheService.getScriptCache().remove("pending_bp_" + token);
+      handleBloodPressureLog(lineUserId, JSON.parse(cachedBp), "image_scan", replyToken);
+
+    } else if (action === "cancel_bp") {
+      if (token) CacheService.getScriptCache().remove("pending_bp_" + token);
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "❌ ยกเลิกการบันทึกความดันแล้วครับ พิมพ์ค่าเองได้ เช่น ความดัน 135/85 ชีพจร 72"
+      });
+
     } else if (action === "cancel_blood_test") {
       if (token) CacheService.getScriptCache().remove("pending_bt_" + token);
       sendLineMessage(lineUserId, replyToken, {
@@ -934,7 +969,56 @@ function saveUserBloodTest(lineUserId, data) {
   return getDailySummary(lineUserId);
 }
 
-var BLOOD_TEST_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
+/**
+ * Saves a blood pressure reading from LINE (text/photo) and replies with the result card.
+ */
+function handleBloodPressureLog(lineUserId, reading, source, replyToken) {
+  var saved;
+  try {
+    saved = logBloodPressure(lineUserId, {
+      systolic: reading.systolic,
+      diastolic: reading.diastolic,
+      pulse: reading.pulse,
+      period: reading.period,
+      source: source
+    });
+  } catch (err) {
+    sendLineMessage(lineUserId, replyToken, { type: "text", text: "⚠️ บันทึกความดันไม่สำเร็จ: " + err.message });
+    return;
+  }
+  var overview = null;
+  try {
+    overview = getBloodPressureOverview(lineUserId);
+  } catch (e) {
+    Logger.log("getBloodPressureOverview error: " + e.message);
+  }
+  sendFlexBloodPressureLog(lineUserId, saved, overview, replyToken);
+}
+
+/** Client API: saves a reading from the Dashboard form and returns the refreshed summary. */
+function saveUserBloodPressure(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  data = data || {};
+  logBloodPressure(lineUserId, {
+    systolic: data.systolic,
+    diastolic: data.diastolic,
+    pulse: data.pulse,
+    measured_at: data.measured_at,
+    period: data.period,
+    arm: data.arm,
+    note: data.note,
+    source: "dashboard"
+  });
+  return getDailySummary(lineUserId);
+}
+
+/** Client API: deletes one of the user's own readings and returns the refreshed summary. */
+function deleteUserBloodPressure(lineUserId, rowIndex) {
+  deleteBloodPressure(lineUserId, rowIndex);
+  return getDailySummary(lineUserId);
+}
+
+var BLOOD_TEST_IMAGE_MIME_TYPES =["image/jpeg", "image/png", "image/webp"];
 var BLOOD_TEST_IMAGE_MAX_BASE64 = 8 * 1024 * 1024; // ~6 MB image; the client resizes well below this
 var BLOOD_TEST_OCR_FIELDS = [
   "sugar", "cholesterol", "triglycerides", "hdl", "ldl", "uric_acid", "bun", "creatinine",

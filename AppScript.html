@@ -211,6 +211,7 @@
               { weight: 73.2, date: "07 Jun" },
               { weight: 72.5, date: "08 Jun" }
             ],
+            bloodPressure: buildMockBloodPressure(),
             calorieHistory: [
               { date: "07 Jun", consumed: 1600, burned: 200, net: 1400 },
               { date: "08 Jun", consumed: 1750, burned: 300, net: 1450 },
@@ -427,6 +428,7 @@
         // Render Blood Summary + home tiles
         renderBloodSummary(data.bloodTest);
         renderHomeTiles(data);
+        renderBloodPressure(data.bloodPressure);
 
         // Render Lists
         renderLists();
@@ -448,6 +450,257 @@
     }
 
     // Helper to render Blood Test Results in settings
+    /* ===================== BLOOD PRESSURE ===================== */
+    var bpChartInstance = null;
+    var BP_SOURCE_LABELS = { text: "แชต", text_ai: "แชต", image_scan: "รูปเครื่องวัด", dashboard: "Dashboard", manual: "บันทึกเอง" };
+
+    function renderBloodPressure(bp) {
+      var latestEl = document.getElementById("bp-latest");
+      var avgEl = document.getElementById("bp-averages");
+      var historyEl = document.getElementById("bp-history");
+      var chartWrap = document.getElementById("bp-chart-wrap");
+      var chartNote = document.getElementById("bp-chart-note");
+      if (!latestEl) return;
+
+      var history = (bp && bp.history) || [];
+      if (!bp || !bp.latest || history.length === 0) {
+        latestEl.innerHTML = '<div class="empty-message">ยังไม่มีข้อมูลความดัน<br>' +
+          '<span class="text-11">พิมพ์ในแชต LINE เช่น <strong>ความดัน 135/85 ชีพจร 72</strong> หรือส่งรูปหน้าจอเครื่องวัด</span></div>';
+        avgEl.style.display = "none";
+        chartWrap.style.display = "none";
+        chartNote.style.display = "none";
+        historyEl.innerHTML = "";
+        return;
+      }
+
+      var r = bp.latest;
+      var diffHtml = "";
+      if (bp.previous) {
+        var ds = r.systolic - bp.previous.systolic;
+        var dd = r.diastolic - bp.previous.diastolic;
+        var arrow = function(n) { return (n > 0 ? "↑" : n < 0 ? "↓" : "→") + Math.abs(n); };
+        diffHtml = '<span class="text-muted text-11">เทียบครั้งก่อน ' + arrow(ds) + " / " + arrow(dd) + "</span>";
+      }
+      latestEl.innerHTML =
+        '<div class="bp-latest__main">' +
+          '<span class="bp-latest__value">' + r.systolic + "/" + r.diastolic + "</span>" +
+          '<span class="bp-latest__unit">mmHg</span>' +
+        "</div>" +
+        '<div class="bp-latest__meta">' +
+          '<span class="chip chip--' + escapeHtml(r.level) + '">' + escapeHtml(r.label) + "</span>" +
+          (r.pulse > 0 ? '<span class="text-muted text-11">ชีพจร ' + r.pulse + "</span>" : "") +
+          '<span class="text-muted text-11">' + escapeHtml(r.timeLabel || "") + " · " + escapeHtml(bloodPressurePeriodLabel(r.period)) + "</span>" +
+        "</div>" +
+        diffHtml +
+        (r.isCrisis
+          ? '<div class="bp-alert">⚠️ ความดันสูงมาก นั่งพัก 5 นาทีแล้ววัดซ้ำ หากยังสูงเกิน 180/110 หรือมีอาการปวดหัวรุนแรง แน่นหน้าอก ตามัว แขนขาอ่อนแรง ให้ไปโรงพยาบาลหรือโทร 1669 ทันที</div>'
+          : "");
+
+      function avgCell(title, avg) {
+        if (!avg) return '<div class="bp-avg"><span>' + title + '</span><strong>-</strong><small>ยังไม่มีข้อมูล</small></div>';
+        return '<div class="bp-avg bp-avg--' + (avg.aboveHomeThreshold ? "high" : "ok") + '">' +
+          "<span>" + title + "</span>" +
+          "<strong>" + avg.systolic + "/" + avg.diastolic + "</strong>" +
+          "<small>" + avg.count + " ครั้ง</small></div>";
+      }
+      avgEl.innerHTML = avgCell("เฉลี่ย 7 วัน", bp.avg7) + avgCell("เช้า", bp.morningAvg7) + avgCell("เย็น", bp.eveningAvg7);
+      avgEl.style.display = "grid";
+
+      var recent = history.slice().reverse().slice(0, 10);
+      historyEl.innerHTML = recent.map(function(item) {
+        var source = BP_SOURCE_LABELS[item.source] || item.source || "";
+        return '<div class="log-item bp-log">' +
+          '<span class="bp-dot bp-dot--' + escapeHtml(item.level) + '" aria-hidden="true"></span>' +
+          '<div class="bp-log__main"><strong>' + item.systolic + "/" + item.diastolic +
+          (item.pulse > 0 ? ' <small class="text-muted">· ชีพจร ' + item.pulse + "</small>" : "") + "</strong>" +
+          '<span class="text-muted text-11">' + escapeHtml(item.timeLabel || "") + " · " + escapeHtml(bloodPressurePeriodLabel(item.period)) +
+          (source ? " · " + escapeHtml(source) : "") + "</span></div>" +
+          (item.id ? '<button type="button" class="delete-btn" aria-label="ลบรายการ" onclick="deleteBloodPressureEntry(' + Number(item.id) + ')">🗑️</button>' : "") +
+          "</div>";
+      }).join("");
+
+      chartWrap.style.display = history.length >= 2 ? "block" : "none";
+      chartNote.style.display = history.length >= 2 ? "block" : "none";
+      if (history.length >= 2) renderBpChart(history, bp.threshold || HOME_BP_THRESHOLD);
+    }
+
+    function renderBpChart(history, threshold) {
+      if (typeof Chart === "undefined") return;
+      var canvas = document.getElementById("bpChart");
+      if (!canvas) return;
+      if (bpChartInstance) bpChartInstance.destroy();
+      var labels = history.map(function(h) { return h.dateLabel; });
+      var flat = function(v) { return history.map(function() { return v; }); };
+      bpChartInstance = new Chart(canvas.getContext("2d"), {
+        type: "line",
+        data: {
+          labels: labels,
+          datasets: [
+            { label: "ตัวบน", data: history.map(function(h) { return h.systolic; }), borderColor: "#DC2626", backgroundColor: "#DC2626", borderWidth: 2, pointRadius: 3, tension: 0.3 },
+            { label: "ตัวล่าง", data: history.map(function(h) { return h.diastolic; }), borderColor: "#2563EB", backgroundColor: "#2563EB", borderWidth: 2, pointRadius: 3, tension: 0.3 },
+            { label: "เกณฑ์ 135", data: flat(threshold.systolic), borderColor: "rgba(220,38,38,0.45)", borderDash: [5, 4], borderWidth: 1, pointRadius: 0, fill: false },
+            { label: "เกณฑ์ 85", data: flat(threshold.diastolic), borderColor: "rgba(37,99,235,0.45)", borderDash: [5, 4], borderWidth: 1, pointRadius: 0, fill: false }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: {
+              display: true,
+              labels: { boxWidth: 10, font: { size: 10 }, filter: function(item) { return item.datasetIndex < 2; } }
+            },
+            tooltip: { filter: function(item) { return item.datasetIndex < 2; } }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: "#94A3B8", font: { size: 10 }, maxTicksLimit: 7 } },
+            y: { suggestedMin: 60, suggestedMax: 160, grid: { color: "rgba(0,0,0,0.04)" }, ticks: { color: "#94A3B8", font: { size: 10 } } }
+          }
+        }
+      });
+    }
+
+    function toggleBloodPressureModal(show) {
+      document.getElementById("bp-modal").classList.toggle("active", show);
+    }
+
+    function toLocalDateTimeInput(d) {
+      var pad = function(n) { return (n < 10 ? "0" : "") + n; };
+      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+    }
+
+    function openBloodPressureModal() {
+      document.getElementById("bp-form").reset();
+      var now = new Date();
+      document.getElementById("bp-measured-at").value = toLocalDateTimeInput(now);
+      var hour = now.getHours();
+      document.getElementById("bp-period").value = hour >= 4 && hour < 12 ? "morning" : hour >= 17 ? "evening" : "other";
+      updateBpLiveLevel();
+      toggleBloodPressureModal(true);
+      setTimeout(function() { document.getElementById("bp-sys").focus(); }, 300);
+    }
+
+    function updateBpLiveLevel() {
+      var el = document.getElementById("bp-live-level");
+      var sys = parseFloat(document.getElementById("bp-sys").value);
+      var dia = parseFloat(document.getElementById("bp-dia").value);
+      if (!(sys > 0) || !(dia > 0)) {
+        el.innerHTML = "";
+        return;
+      }
+      var r = classifyBloodPressure(sys, dia);
+      el.innerHTML = '<span class="chip chip--' + escapeHtml(r.level) + '">' + escapeHtml(r.label) + "</span>";
+    }
+
+    function saveBloodPressure(e) {
+      e.preventDefault();
+      var sys = parseInt(document.getElementById("bp-sys").value, 10);
+      var dia = parseInt(document.getElementById("bp-dia").value, 10);
+      if (!(sys > dia)) {
+        alert("ค่าความดันตัวบนต้องมากกว่าตัวล่าง");
+        return;
+      }
+      var measuredInput = document.getElementById("bp-measured-at").value;
+      var measured = measuredInput ? new Date(measuredInput) : new Date();
+      var data = {
+        systolic: sys,
+        diastolic: dia,
+        pulse: parseInt(document.getElementById("bp-pulse").value, 10) || 0,
+        period: document.getElementById("bp-period").value,
+        arm: document.getElementById("bp-arm").value,
+        note: document.getElementById("bp-note").value.trim(),
+        measured_at: measured.toISOString()
+      };
+
+      toggleBloodPressureModal(false);
+      showLoadingOverlay("กำลังบันทึกความดัน...");
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(function(summary) {
+            renderDashboard(summary);
+            showPage("health", { scroll: false });
+            hideLoadingOverlay();
+          })
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            alert("บันทึกไม่สำเร็จ: " + (err && err.message ? err.message : err));
+          })
+          .saveUserBloodPressure(currentUserId, data);
+      } else {
+        setTimeout(function() {
+          var history = ((globalData.bloodPressure && globalData.bloodPressure.history) || []).slice();
+          history.push(makeMockBpReading(data.systolic, data.diastolic, data.pulse, measured, data.period, "dashboard", Date.now()));
+          globalData.bloodPressure = buildBpOverview(history);
+          renderDashboard(globalData);
+          showPage("health", { scroll: false });
+          hideLoadingOverlay();
+        }, 600);
+      }
+    }
+
+    function deleteBloodPressureEntry(id) {
+      if (!confirm("ลบรายการความดันนี้?")) return;
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        showLoadingOverlay("กำลังลบ...");
+        google.script.run
+          .withSuccessHandler(function(summary) {
+            renderDashboard(summary);
+            showPage("health", { scroll: false });
+            hideLoadingOverlay();
+          })
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            alert("ลบไม่สำเร็จ: " + (err && err.message ? err.message : err));
+          })
+          .deleteUserBloodPressure(currentUserId, id);
+      } else {
+        var history = globalData.bloodPressure.history.filter(function(h) { return h.id !== id; });
+        globalData.bloodPressure = buildBpOverview(history);
+        renderBloodPressure(globalData.bloodPressure);
+        renderHomeTiles(globalData);
+      }
+    }
+
+    // ---- Mock Mode helpers (browser preview without Apps Script) ----
+    function makeMockBpReading(sys, dia, pulse, when, period, source, id) {
+      var cls = classifyBloodPressure(sys, dia);
+      var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var pad = function(n) { return (n < 10 ? "0" : "") + n; };
+      var dateLabel = pad(when.getDate()) + " " + months[when.getMonth()];
+      return {
+        id: id, systolic: sys, diastolic: dia, pulse: pulse || 0,
+        period: period || inferBloodPressurePeriod(when), source: source, note: "", irregular: false,
+        time: when.getTime(), dateLabel: dateLabel,
+        timeLabel: dateLabel + " " + pad(when.getHours()) + ":" + pad(when.getMinutes()),
+        level: cls.level, label: cls.label, isCrisis: cls.isCrisis
+      };
+    }
+
+    function buildBpOverview(history) {
+      history = history.slice().sort(function(a, b) { return a.time - b.time; });
+      var overview = summarizeBloodPressure(history);
+      overview.history = history;
+      return overview;
+    }
+
+    function buildMockBloodPressure() {
+      var list = [];
+      var values = [[138, 88, 76], [131, 84, 72], [142, 91, 80], [128, 82, 70], [136, 86, 74], [126, 80, 69],
+                    [133, 85, 73], [124, 79, 68], [137, 87, 75], [129, 83, 71], [134, 86, 77], [127, 81, 70]];
+      var now = Date.now();
+      values.forEach(function(v, i) {
+        var daysAgo = Math.floor((values.length - 1 - i) / 2);
+        var when = new Date(now - daysAgo * 86400000);
+        when.setHours(i % 2 === 0 ? 7 : 20, 15, 0, 0);
+        var period = i % 2 === 0 ? "morning" : "evening";
+        if (when.getTime() > now) { when = new Date(now - 60000); period = inferBloodPressurePeriod(when); }
+        list.push(makeMockBpReading(v[0], v[1], v[2], when, period, i % 3 === 0 ? "image_scan" : "text", 200 + i));
+      });
+      return buildBpOverview(list);
+    }
+
     // Blood test keys in display order. Classification comes from HealthRules.js
     // (injected as classifyValue) so thresholds match the server exactly.
     var BLOOD_SUMMARY_KEYS = [
@@ -462,7 +715,9 @@
         if (el) el.textContent = text;
       }
       var n = data.nutrition || {};
-      setText("home-tile-food", Math.round(n.consumed || 0).toLocaleString());
+      var bpLatest = data.bloodPressure && data.bloodPressure.latest;
+      setText("home-tile-bp", bpLatest ? bpLatest.systolic + "/" + bpLatest.diastolic : "-");
+      setText("home-tile-bp-hint", bpLatest ? bpLatest.label : "ยังไม่มีข้อมูล");
       setText("home-tile-exercise", Math.round(n.burned || 0).toLocaleString());
 
       var u = data.user || {};
@@ -671,7 +926,7 @@
       if (!options || options.scroll !== false) window.scrollTo({ top: 0 });
 
       // Chart.js cannot measure canvases inside hidden pages; resize once visible.
-      var chart = page === "exercise" ? weightChartInstance : page === "food" ? calorieChartInstance : null;
+      var chart = page === "exercise" ? weightChartInstance : page === "food" ? calorieChartInstance : page === "health" ? bpChartInstance : null;
       if (chart) {
         setTimeout(function() {
           chart.resize();

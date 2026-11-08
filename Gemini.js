@@ -77,7 +77,8 @@ function callGeminiAPI(payload) {
  */
 function analyzeUserInput(text) {
   var systemInstruction = "You are a professional health and fitness AI assistant.\n" +
-                          "Analyze the user's input in Thai or English and determine if they are logging food, weight, or exercise.\n" +
+                          "Analyze the user's input in Thai or English and determine if they are logging food, weight, exercise, or blood pressure.\n" +
+                          "- For blood pressure (ความดัน/ความดันโลหิต/BP, e.g. 'ความดันเช้านี้ตัวบน 140 ตัวล่าง 90 ชีพจร 75'): {\"type\": \"blood_pressure\", \"systolic\": number (mmHg, upper value), \"diastolic\": number (mmHg, lower value), \"pulse\": number (beats/min, 0 if not given), \"period\": string ('morning', 'evening', or '' if not stated)}\n" +
                           "Return ONLY a valid JSON object matching one of these structures based on the type:\n" +
                           "- For food: {\"type\": \"food\", \"food_name\": string (in Thai, e.g. 'ข้าวมันไก่ผสมหมูกรอบ'), \"calories\": number (kcal), \"protein\": number (g), \"carbs\": number (g), \"fat\": number (g), \"sugar\": number (g), \"sodium\": number (mg), \"cholesterol\": number (mg), \"phosphorus\": number (mg), \"potassium\": number (mg), \"ingredients\": string (comma-separated list of raw ingredients in Thai, e.g. 'ข้าวหอมมะลิ, อกไก่ต้ม, น้ำมันพืช, กระเทียม, ซีอิ๊วขาว'), \"meal_type\": string ('breakfast', 'lunch', 'dinner', or 'snack')}\n" +
                           "- For weight: {\"type\": \"weight\", \"weight\": number (kg, e.g. 70.5)}\n" +
@@ -145,11 +146,16 @@ function parseFoodImage(base64Image, mimeType) {
                           "   - A photo of any meal, beverage, dish, bakery, snack, dessert, or fruit.\n\n" +
                           "4. \"exercise\":\n" +
                           "   - An image of physical workout, gym exercise, smartwatch fitness tracker summary screen, treadmill/bike console.\n\n" +
-                          "5. \"unsupported\":\n" +
+                          "5. \"bp_monitor\":\n" +
+                          "   - The display of a blood pressure monitor (เครื่องวัดความดัน) showing SYS / DIA / PULSE readings, or a screenshot of a BP app reading.\n" +
+                          "   - Read the large digits carefully: SYS (upper, mmHg), DIA (lower, mmHg), PULSE (beats/min). Seven-segment digits are common.\n\n" +
+                          "6. \"unsupported\":\n" +
                           "   - Only return unsupported if the image clearly has NO relation to healthcare documents, food, or exercise.\n\n" +
                           "Return ONLY a valid JSON object matching this schema:\n" +
                           "{\n" +
-                          "  \"image_type\": \"medical_appointment\" | \"blood_test\" | \"food\" | \"exercise\" | \"unsupported\",\n" +
+                          "  \"image_type\": \"medical_appointment\" | \"blood_test\" | \"bp_monitor\" | \"food\" | \"exercise\" | \"unsupported\",\n" +
+                          "  // If \"bp_monitor\":\n" +
+                          "  \"systolic\": number (SYS mmHg), \"diastolic\": number (DIA mmHg), \"pulse\": number (beats/min, 0 if not shown),\n" +
                           "  // If \"medical_appointment\":\n" +
                           "  \"patient_name\": string (e.g. 'คุณฤทธิรงค์ วงษ์สุวรรณ', omit 'ขอแจ้งให้' or 'ชื่อ-สกุล:' prefix, or '' if not found),\n" +
                           "  \"hospital_name\": string (e.g. 'โรงพยาบาลน่าน', 'รพ.น่าน', or clinic name found on document header),\n" +
@@ -209,7 +215,7 @@ function parseFoodImage(base64Image, mimeType) {
           }
         },
         {
-          text: "Carefully inspect this document or image. Is it a hospital doctor appointment slip (ใบนัดตรวจ/ใบนัดแพทย์/หมอพร้อม), a blood test result sheet, a food dish, or workout activity? Extract all relevant parameters into the JSON schema. Return raw JSON."
+          text: "Carefully inspect this document or image. Is it a hospital doctor appointment slip (ใบนัดตรวจ/ใบนัดแพทย์/หมอพร้อม), a blood test result sheet, a blood pressure monitor display, a food dish, or workout activity? Extract all relevant parameters into the JSON schema. Return raw JSON."
         }
       ]
     }],
