@@ -2064,7 +2064,7 @@ function testDashboardShowsLoadErrorsAndNeverRegistersMockUser() {
   // The first-load skeleton hides #loading-text; every error path must lift it or the user sees
   // an endless skeleton instead of the message.
   assert.match(body("showError"), /classList\.remove\("is-initial"\)/);
-  assert.match(src.slice(src.indexOf("initTimeout = setTimeout"), src.indexOf("}, 15000)")), /classList\.remove\("is-initial"\)/);
+  assert.match(src.slice(src.indexOf("initTimeout = setTimeout"), src.indexOf("}, 20000)")), /classList\.remove\("is-initial"\)/);
   // On the deployed web app (google.script.run exists) a missing user ID shows instructions, not a mock user
   const fb = body("fallbackToMock");
   assert.ok(fb.indexOf("google.script.run") >= 0 && fb.indexOf("showError(") >= 0 && fb.indexOf("showError(") < fb.indexOf("Umockeduser"), "deployed pages must bail out before the mock user is created");
@@ -2158,7 +2158,70 @@ function testSlowLoadShowsProgressAndRetryNotMock() {
     "progress timer must stop on success and on error");
 }
 
+function testDashboardPageLoadStaysLightOnPhones() {
+  const dash = fs.readFileSync(path.join(root, "Dashboard.html"), "utf8");
+  const css = fs.readFileSync(path.join(root, "Styles.html"), "utf8");
+  const src = fs.readFileSync(path.join(root, "AppScript.html"), "utf8");
+  // Nothing from a CDN may hold the first paint, and the 124 KB LIFF SDK is parsed after the skeleton
+  assert.match(dash, /<script defer src="[^"]*chart\.umd\.min\.js"><\/script>/);
+  assert.match(dash, /fonts\.googleapis\.com[^>]*media="print" onload="this\.media='all'"/);
+  assert.ok(dash.indexOf('include("LiffSdk")') > dash.indexOf('id="loading-screen"'), "LIFF SDK must come after the loading skeleton");
+  assert.ok(dash.indexOf('include("LiffSdk")') < dash.indexOf('include("AppScript")'), "LIFF SDK must still load before AppScript");
+  // Hidden full-screen blurred overlays made Android WebViews drop painted content (blank areas)
+  assert.ok(css.indexOf("backdrop-filter") < 0, "no backdrop-filter: it is costly on LINE's Android WebView");
+  [".modal-overlay {", ".sheet-overlay {", ".chat-panel {"].forEach(function(sel) {
+    assert.ok(new RegExp(sel.replace(/[.{]/g, "\\$&") + "[^}]*visibility: hidden").test(css), sel + " must be visibility:hidden while closed");
+  });
+  // Chart.js is deferred: defaults may only be touched once it exists, and charts do not animate
+  assert.match(src, /function applyChartDefaults\(\) \{\s*if \(chartDefaultsApplied \|\| typeof Chart === "undefined"\) return;\s*Chart\.defaults\.animation = false;/);
+  assert.ok(src.indexOf("chart.update()") < 0, "switching tabs must not re-render every chart");
+  // Every save path that shows the overlay can get it back off the screen
+  const settings = src.slice(src.indexOf("function saveSettings"), src.indexOf(".updateUserSettings("));
+  assert.ok(settings.indexOf("withFailureHandler") >= 0, "settings save needs a failure handler");
+  assert.match(src, /function showLoadingOverlay[\s\S]*?overlayWatchdog = setTimeout/);
+}
+
+function testDashboardCacheOnlyShowsTodaysData() {
+  const src = fs.readFileSync(path.join(root, "AppScript.html"), "utf8").replace(/\r\n/g, "\n");
+  const fn = name => {
+    const i = src.indexOf("function " + name + "(");
+    assert.ok(i >= 0, name + " exists");
+    return src.slice(i, src.indexOf("\n    }\n", i) + 6);
+  };
+  const store = {};
+  const ctx = vm.createContext({
+    window: { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } } },
+    google: { script: { run: {} } },
+    currentUserId: "U0123456789abcdef0123456789abcdef",
+    renderingFromCache: false,
+    DASH_CACHE_PREFIX: "dash_cache_v1_",
+    JSON, Date
+  });
+  vm.runInContext(["thaiDateKey", "canCacheDashboard", "readDashboardCache", "writeDashboardCache"].map(fn).join("\n"), ctx);
+  const summary = { user: { displayName: "A" }, nutrition: { net: 1 } };
+  vm.runInContext("writeDashboardCache('summary', " + JSON.stringify(summary) + "); writeDashboardCache('routines', [{ id: 1 }]);", ctx);
+  const hit = vm.runInContext("readDashboardCache(currentUserId)", ctx);
+  assert.equal(hit.summary.user.displayName, "A");
+  assert.equal(hit.routines.length, 1);
+  // Data rendered from the cache must not be written back (it would look fresher than it is)
+  const savedAt = JSON.parse(store["dash_cache_v1_U0123456789abcdef0123456789abcdef"]).savedAt;
+  vm.runInContext("renderingFromCache = true; writeDashboardCache('summary', { user: {}, nutrition: {} }); renderingFromCache = false;", ctx);
+  assert.equal(JSON.parse(store["dash_cache_v1_U0123456789abcdef0123456789abcdef"]).savedAt, savedAt);
+  // Yesterday's (Thai time) cache must never be shown as today's numbers
+  const old = JSON.parse(store["dash_cache_v1_U0123456789abcdef0123456789abcdef"]);
+  old.savedAt = Date.now() - 86400000;
+  store["dash_cache_v1_U0123456789abcdef0123456789abcdef"] = JSON.stringify(old);
+  assert.equal(vm.runInContext("readDashboardCache(currentUserId)", ctx), null);
+  // Another user on the same phone gets nothing; broken storage does not throw
+  assert.equal(vm.runInContext("readDashboardCache('Uffffffffffffffffffffffffffffffff')", ctx), null);
+  vm.runInContext("window.localStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };", ctx);
+  assert.equal(vm.runInContext("readDashboardCache(currentUserId)", ctx), null);
+  assert.doesNotThrow(() => vm.runInContext("writeDashboardCache('summary', { user: {} })", ctx));
+}
+
 testSlowLoadShowsProgressAndRetryNotMock();
+testDashboardPageLoadStaysLightOnPhones();
+testDashboardCacheOnlyShowsTodaysData();
 testSpreadsheetFallback();
 testWeightUpdateHappensAfterLockRelease();
 testWorkoutImageRouting();
@@ -2216,6 +2279,6 @@ testDashboardDataPathWithRealisticSheets();
 testDashboardShowsLoadErrorsAndNeverRegistersMockUser();
 testDashboardPayloadSurvivesDateCellsFromSheets();
 testDashboardRejectsNullServerResult();
-console.log("Smoke tests passed (58/58)");
+console.log("Smoke tests passed (60/60)");
 
 

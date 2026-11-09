@@ -5,6 +5,72 @@
     var globalData = null;
     var initTimeout = null;
 
+    // ---- Instant start: show today's last-loaded dashboard while fresh data is fetched ----
+    var DASH_CACHE_PREFIX = "dash_cache_v1_";
+    var renderingFromCache = false;
+    var showingCachedData = false;
+    var urlActionsChecked = false;
+
+    function thaiDateKey(ms) {
+      return new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+    }
+
+    function canCacheDashboard() {
+      return !!currentUserId && typeof google !== "undefined" && !!google.script && !!google.script.run;
+    }
+
+    function readDashboardCache(userId) {
+      try {
+        var raw = window.localStorage.getItem(DASH_CACHE_PREFIX + userId);
+        if (!raw) return null;
+        var cached = JSON.parse(raw);
+        // Only today's numbers: yesterday's food totals must never appear as today's
+        if (!cached || !cached.summary || !cached.summary.user || !cached.summary.nutrition) return null;
+        if (thaiDateKey(cached.savedAt || 0) !== thaiDateKey(Date.now())) return null;
+        return cached;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function writeDashboardCache(part, value) {
+      if (renderingFromCache || !canCacheDashboard() || !value) return;
+      try {
+        var key = DASH_CACHE_PREFIX + currentUserId;
+        var cached = JSON.parse(window.localStorage.getItem(key) || "null") || {};
+        if (thaiDateKey(cached.savedAt || 0) !== thaiDateKey(Date.now())) cached = {};
+        cached[part] = value;
+        cached.savedAt = Date.now();
+        window.localStorage.setItem(key, JSON.stringify(cached));
+      } catch (e) {
+        // Storage can be full or blocked in some WebViews; the dashboard works without it
+      }
+    }
+
+    var toastTimer = null;
+    function showToast(text, options) {
+      var el = document.getElementById("app-toast");
+      if (!el) return;
+      options = options || {};
+      clearTimeout(toastTimer);
+      el.textContent = text;
+      el.classList.toggle("is-error", !!options.error);
+      el.classList.add("is-visible");
+      if (!options.sticky) toastTimer = setTimeout(hideToast, options.duration || 4000);
+    }
+
+    function hideToast() {
+      clearTimeout(toastTimer);
+      var el = document.getElementById("app-toast");
+      if (el) el.classList.remove("is-visible");
+    }
+
+    function runUrlActionsOnce() {
+      if (urlActionsChecked) return;
+      urlActionsChecked = true;
+      checkUrlActions();
+    }
+
     function escapeHtml(value) {
       return String(value == null ? "" : value)
         .replace(/&/g, "&amp;")
@@ -44,6 +110,7 @@
     document.addEventListener("DOMContentLoaded", function() {
       showPage(APP_CONFIG.initialPage, { scroll: false });
       loadStatusTimer = setInterval(updateLoadStatus, 1000);
+      applyChartDefaults();
       setLoadStage("เปิดหน้าแล้ว กำลังตรวจรหัสผู้ใช้");
 
       // After 20 seconds explain what is happening instead of staying silent; loading carries on in the background
@@ -196,6 +263,20 @@
         console.log("Executing google.script.run.getCombinedDashboardData server-side...");
         var serverCallStart = Date.now();
         setLoadStage("กำลังดึงข้อมูลจาก Google Sheets");
+        var cached = !globalData ? readDashboardCache(userId) : null;
+        if (cached) {
+          renderingFromCache = true;
+          try {
+            renderDashboard(cached.summary);
+            if (cached.routines) renderRoutines(cached.routines);
+            showingCachedData = true;
+            showToast("กำลังอัปเดตข้อมูลล่าสุด...", { sticky: true });
+          } catch (cacheErr) {
+            console.warn("Cached dashboard could not be shown", cacheErr);
+          } finally {
+            renderingFromCache = false;
+          }
+        }
         google.script.run
           .withSuccessHandler(function(data) {
             setLoadStage("เซิร์ฟเวอร์ตอบแล้ว (" + Math.round((Date.now() - serverCallStart) / 100) / 10 + " วินาที) กำลังแสดงผล");
@@ -203,6 +284,10 @@
               // google.script.run gives null when the server result cannot be serialised
               clearTimeout(initTimeout);
               console.error("Server returned an empty result", data);
+              if (showingCachedData) {
+                showToast("อัปเดตข้อมูลไม่สำเร็จ กำลังแสดงข้อมูลล่าสุดที่บันทึกไว้", { error: true, duration: 6000 });
+                return;
+              }
               showError("เซิร์ฟเวอร์ส่งข้อมูลกลับมาในรูปแบบที่อ่านไม่ได้ (ผลลัพธ์ว่าง)<br><br>" +
                 "กรุณาแจ้งผู้ดูแลระบบ และดูรายละเอียดในชีต DebugLogs");
               return;
@@ -212,12 +297,20 @@
             console.log("data.routines:", JSON.stringify(data.routines));
             renderDashboard(data.summary);
             renderRoutines(data.routines);
-            checkUrlActions();
+            if (showingCachedData) {
+              showingCachedData = false;
+              hideToast();
+            }
+            runUrlActionsOnce();
           })
           .withFailureHandler(function(err) {
             clearTimeout(initTimeout); // Clear stuck detection timeout
             stopLoadStatus();
             console.error("Server API Error", err);
+            if (showingCachedData) {
+              showToast("อัปเดตข้อมูลไม่สำเร็จ กำลังแสดงข้อมูลล่าสุดที่บันทึกไว้", { error: true, duration: 6000 });
+              return;
+            }
             showError("ล้มเหลวในการดึงข้อมูลจาก Google Sheets: " + (err.message || err));
           })
           .getCombinedDashboardData(userId, displayName);
@@ -291,7 +384,10 @@
     function renderDashboard(data) {
       try {
         clearTimeout(initTimeout); // Clear stuck detection timeout
+        clearTimeout(overlayWatchdog);
         globalData = data;
+        writeDashboardCache("summary", data);
+        applyChartDefaults();
         
         // Update UI elements
         document.getElementById("user-name").innerText = data.user.displayName;
@@ -1732,7 +1828,18 @@
       Chart.defaults.color = dark ? "#94A3B8" : "#64748B";
       Chart.defaults.borderColor = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
     }
-    applyChartTheme();
+
+    // Chart.js loads with "defer" so it never blocks the first paint; it may not exist when this
+    // script runs, so defaults are applied the first time a dashboard is rendered (idempotent).
+    var chartDefaultsApplied = false;
+    function applyChartDefaults() {
+      if (chartDefaultsApplied || typeof Chart === "undefined") return;
+      Chart.defaults.animation = false; // several charts animating at once stalls low-end phones
+      Chart.defaults.resizeDelay = 150;
+      applyChartTheme();
+      chartDefaultsApplied = true;
+    }
+    applyChartDefaults();
 
     // 6. Page router (bottom nav: home / food / health / exercise / profile)
     var PAGES = ["home", "food", "health", "exercise", "profile"];
@@ -1767,10 +1874,7 @@
         : page === "health" ? [bpChartInstance] : [];
       setTimeout(function() {
         charts.forEach(function(chart) {
-          if (chart) {
-            chart.resize();
-            chart.update();
-          }
+          if (chart) chart.resize();
         });
       }, 50);
     }
@@ -1944,13 +2048,15 @@
           appointmentReminder: document.getElementById("appointmentReminder").checked
       };
 
-      document.getElementById("loading-screen").style.display = "flex";
-      document.getElementById("loading-screen").style.opacity = 0.8;
-      document.getElementById("loading-text").innerText = "กำลังอัปเดตและคำนวณเป้าหมาย...";
+      showLoadingOverlay("กำลังอัปเดตและคำนวณเป้าหมาย...");
 
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run
           .withSuccessHandler(renderDashboard)
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            showToast("บันทึกการตั้งค่าไม่สำเร็จ: " + (err && err.message ? err.message : err), { error: true, duration: 6000 });
+          })
           .updateUserSettings(currentUserId, data);
       } else {
         // Mock save settings in browser preview
@@ -2165,13 +2271,21 @@
     var aiWorkoutOptions = [];
     var selectedAIOptionIndex = 0;
     
+    var overlayWatchdog = null;
     function showLoadingOverlay(text) {
       document.getElementById("loading-text").innerText = text;
       document.getElementById("loading-screen").style.display = "flex";
       document.getElementById("loading-screen").style.opacity = 0.8;
+      clearTimeout(overlayWatchdog);
+      overlayWatchdog = setTimeout(function() {
+        if (document.getElementById("loading-screen").style.display === "none") return;
+        hideLoadingOverlay();
+        showToast("เซิร์ฟเวอร์ตอบช้า ถ้าข้อมูลยังไม่อัปเดต ลองบันทึกอีกครั้ง", { error: true, duration: 6000 });
+      }, 60000);
     }
-    
+
     function hideLoadingOverlay() {
+      clearTimeout(overlayWatchdog);
       document.getElementById("loading-screen").style.opacity = 0;
       setTimeout(function() {
         document.getElementById("loading-screen").style.display = "none";
@@ -2182,6 +2296,9 @@
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run
           .withSuccessHandler(renderRoutines)
+          .withFailureHandler(function(err) {
+            console.error("Failed to load workout routines", err);
+          })
           .getWorkoutRoutines(userId);
       } else {
         // mock routines in mockup browser mode
@@ -2205,6 +2322,7 @@
     function renderRoutines(routines) {
       try {
         globalRoutines = routines;
+        writeDashboardCache("routines", routines);
         var routinesDiv = document.getElementById("routines-list");
         if (routines.length === 0) {
           routinesDiv.innerHTML = '<div class="empty-message" style="padding: 15px 10px;">ยังไม่มีรูทีนออกกำลังกายส่วนตัว</div>';
