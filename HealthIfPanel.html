@@ -1,0 +1,1163 @@
+<style>
+  .if-protocol-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .if-chip {
+    border: 1px solid #E2E8F0;
+    background: #F8FAFC;
+    color: var(--text-secondary);
+    padding: 6px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .if-chip.active {
+    background: rgba(20, 184, 166, 0.12);
+    border-color: var(--color-teal);
+    color: var(--color-teal-dark);
+  }
+  .if-timer-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 0 14px;
+  }
+  .if-ring-box {
+    position: relative;
+    width: 170px;
+    height: 170px;
+  }
+  .if-ring-label {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    width: 135px;
+  }
+  .if-elapsed-time {
+    font-family: 'Outfit', sans-serif;
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.1;
+  }
+  .if-sub-status {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+  }
+  .if-stage-box {
+    width: 100%;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+  .if-meta-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+    margin-bottom: 12px;
+  }
+  .if-meta-cell {
+    background: #F8FAFC;
+    border-radius: 12px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .if-meta-cell span {
+    display: block;
+    font-size: 10px;
+    color: var(--text-secondary);
+  }
+  .if-meta-cell strong {
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  .if-actions-row {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+  }
+  .if-btn-secondary {
+    flex: 1;
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .if-inline-editor {
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 14px;
+    padding: 12px;
+    margin-top: 10px;
+    width: 100%;
+  }
+  .water-quick-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .water-quick-btn {
+    border: 1px solid rgba(14, 165, 233, 0.25);
+    background: rgba(14, 165, 233, 0.08);
+    color: #0369A1;
+    padding: 10px 6px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: center;
+    transition: transform 0.1s;
+  }
+  .water-quick-btn:active {
+    transform: scale(0.97);
+  }
+  .water-badge-kidney {
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    color: #92400E;
+    border-radius: 12px;
+    padding: 8px 10px;
+    font-size: 11px;
+    margin-bottom: 10px;
+  }
+  .if-history-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 10px;
+    background: #F8FAFC;
+    border-radius: 12px;
+    font-size: 12px;
+  }
+  .if-status-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .sleep-bars-wrap {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 6px;
+    height: 86px;
+    padding: 8px 4px 2px;
+    margin: 10px 0;
+  }
+  .sleep-bar-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+    justify-content: flex-end;
+  }
+  .sleep-bar-fill {
+    width: 100%;
+    max-width: 24px;
+    border-radius: 6px 6px 3px 3px;
+    background: #6366F1;
+    min-height: 4px;
+  }
+  .med-item-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    transition: all 0.2s;
+  }
+  .med-item-row.taken {
+    background: #ECFDF5;
+    border-color: #A7F3D0;
+  }
+  .med-check-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid #CBD5E1;
+    background: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .med-item-row.taken .med-check-btn {
+    background: #10B981;
+    border-color: #10B981;
+    color: #FFFFFF;
+  }
+  .star-btn {
+    border: 1px solid #E2E8F0;
+    background: #FFFFFF;
+    border-radius: 8px;
+    padding: 5px 9px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .star-btn.active {
+    background: #FEF3C7;
+    border-color: #F59E0B;
+  }
+</style>
+
+<!-- IF FASTING TRACKER CARD -->
+<div class="glass-card" id="if-tracker-card">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <h3 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">⏱️ Intermittent Fasting (IF)</h3>
+    <span id="if-7day-badge" style="font-size: 11px; font-weight: 600; color: var(--color-teal-dark); background: var(--color-teal-light); padding: 3px 9px; border-radius: 999px;">สัปดาห์นี้ 0 รอบ</span>
+  </div>
+
+  <!-- Protocol Selector -->
+  <div class="if-protocol-chips" id="if-protocol-chips">
+    <button type="button" class="if-chip" data-protocol="14:10" onclick="selectIfProtocol('14:10')">14:10</button>
+    <button type="button" class="if-chip active" data-protocol="16:8" onclick="selectIfProtocol('16:8')">16:8</button>
+    <button type="button" class="if-chip" data-protocol="18:6" onclick="selectIfProtocol('18:6')">18:6</button>
+    <button type="button" class="if-chip" data-protocol="20:4" onclick="selectIfProtocol('20:4')">20:4</button>
+    <button type="button" class="if-chip" data-protocol="custom" onclick="selectIfProtocol('custom')">Custom</button>
+  </div>
+
+  <div id="if-custom-hours-wrap" style="display: none; margin-bottom: 12px;">
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <label for="if-custom-hours-input" style="font-size: 12px; color: var(--text-secondary);">กำหนดชั่วโมงฟาสต์:</label>
+      <input type="number" id="if-custom-hours-input" class="form-control" style="width: 90px; padding: 6px 10px;" min="1" max="72" step="0.5" value="16">
+      <span style="font-size: 12px; color: var(--text-secondary);">ชม.</span>
+    </div>
+  </div>
+
+  <!-- Timer Ring -->
+  <div class="if-timer-wrap">
+    <div class="if-ring-box">
+      <svg width="170" height="170">
+        <circle stroke="#E2E8F0" stroke-width="11" fill="transparent" r="72" cx="85" cy="85" />
+        <circle id="if-progress-circle" class="progress-ring-circle" stroke="var(--color-teal)" stroke-width="11" stroke-linecap="round" fill="transparent" r="72" cx="85" cy="85" stroke-dasharray="452.39" stroke-dashoffset="452.39" />
+      </svg>
+      <div class="if-ring-label">
+        <div style="font-size: 10px; font-weight: 700; color: var(--color-teal); text-transform: uppercase;" id="if-mode-label">พร้อมเริ่ม</div>
+        <div class="if-elapsed-time" id="if-timer-display">00:00:00</div>
+        <div class="if-sub-status" id="if-timer-sub">สูตร 16:8 (เป้า 16 ชม.)</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active State Details -->
+  <div id="if-active-details" style="display: none;">
+    <div class="if-stage-box">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+        <span style="font-size: 12px; font-weight: 700; color: var(--text-primary);" id="if-stage-title">🔥 กำลังฟาสต์</span>
+        <span style="font-size: 11px; font-weight: 700; color: var(--color-teal);" id="if-progress-pct">0%</span>
+      </div>
+      <div style="font-size: 11px; color: var(--text-secondary);" id="if-stage-desc"></div>
+    </div>
+
+    <div class="if-meta-grid">
+      <div class="if-meta-cell">
+        <span>เวลาเริ่มฟาสต์</span>
+        <strong id="if-start-label">-</strong>
+      </div>
+      <div class="if-meta-cell">
+        <span>ครบกำหนดเวลา</span>
+        <strong id="if-end-label">-</strong>
+      </div>
+    </div>
+
+    <div class="if-actions-row">
+      <button type="button" class="submit-btn" style="flex: 2; margin-top: 0; background: #F59E0B;" onclick="endIfSession(false)">⏹️ จบการฟาสต์</button>
+      <button type="button" class="if-btn-secondary" onclick="toggleIfStartEditor()">✏️ แก้เวลาเริ่ม</button>
+      <button type="button" class="if-btn-secondary" style="flex: 0.7; color: var(--color-danger); border-color: #FECACA;" onclick="endIfSession(true)">ยกเลิก</button>
+    </div>
+
+    <div id="if-edit-start-box" class="if-inline-editor" style="display: none;">
+      <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-primary); margin-bottom: 6px;">ระบุเวลาที่เริ่มฟาสต์จริง:</label>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <input type="datetime-local" id="if-edit-start-input" class="form-control" style="flex: 1; padding: 7px 10px; font-size: 12px;">
+        <button type="button" class="submit-btn" style="width: auto; margin-top: 0; padding: 8px 12px; font-size: 12px;" onclick="saveIfStartTime()">บันทึก</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Idle State Controls -->
+  <div id="if-idle-controls">
+    <div style="margin-bottom: 10px;">
+      <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer;">
+        <input type="checkbox" id="if-backdate-toggle" onchange="toggleIfBackdateInput(this.checked)">
+        <span>ระบุเวลาเริ่มย้อนหลัง (กรณีลืมกดเริ่ม)</span>
+      </label>
+      <div id="if-backdate-wrap" style="display: none; margin-top: 8px;">
+        <input type="datetime-local" id="if-backdate-input" class="form-control" style="padding: 8px 10px; font-size: 12px;">
+      </div>
+    </div>
+    <button type="button" class="submit-btn" style="margin-top: 0;" onclick="startIfSession()">▶️ เริ่มจับเวลา IF</button>
+  </div>
+
+  <!-- Recent Fasting History -->
+  <div style="margin-top: 16px; border-top: 1px solid #F1F5F9; padding-top: 12px;">
+    <h4 style="font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 8px;">ประวัติรอบ IF ล่าสุด</h4>
+    <div id="if-history-list" style="display: flex; flex-direction: column; gap: 6px;">
+      <div class="empty-message" style="padding: 10px 0;">ยังไม่มีประวัติการทำ IF</div>
+    </div>
+  </div>
+</div>
+
+<!-- WATER TRACKER CARD -->
+<div class="glass-card" id="water-tracker-card">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <h3 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">💧 การดื่มน้ำวันนี้</h3>
+    <span id="water-target-badge" style="font-size: 11px; font-weight: 600; color: #0369A1; background: rgba(14, 165, 233, 0.12); padding: 3px 9px; border-radius: 999px;">เป้า 2,000 ml</span>
+  </div>
+
+  <div id="water-kidney-notice" class="water-badge-kidney" style="display: none;"></div>
+
+  <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
+    <div>
+      <strong id="water-total-ml" style="font-family: 'Outfit', sans-serif; font-size: 26px; color: #0284C7;">0</strong>
+      <span id="water-target-inline" style="font-size: 13px; color: var(--text-secondary);"> / 2,000 ml</span>
+    </div>
+    <span id="water-remaining-text" style="font-size: 12px; font-weight: 600; color: #0284C7;">อีก 2,000 ml</span>
+  </div>
+
+  <div class="progress-track" style="height: 10px; border-radius: 5px;">
+    <div id="fill-water" class="progress-fill" style="background: linear-gradient(90deg, #38BDF8, #0284C7); width: 0%;"></div>
+  </div>
+
+  <div class="water-quick-grid">
+    <button type="button" class="water-quick-btn" onclick="quickAddWater(250)">+250 ml<br><span style="font-size: 10px; font-weight: 500;">1 แก้ว</span></button>
+    <button type="button" class="water-quick-btn" onclick="quickAddWater(500)">+500 ml<br><span style="font-size: 10px; font-weight: 500;">1 ขวดเล็ก</span></button>
+    <button type="button" class="water-quick-btn" onclick="quickAddWater(750)">+750 ml<br><span style="font-size: 10px; font-weight: 500;">ขวดใหญ่</span></button>
+  </div>
+
+  <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+    <input type="number" id="water-custom-ml" class="form-control" placeholder="ระบุ ml เอง (เช่น 350)" min="10" max="5000" style="flex: 1; padding: 8px 10px; font-size: 12px;">
+    <button type="button" class="submit-btn" style="width: auto; margin-top: 0; padding: 8px 14px; font-size: 12px; background: #0284C7;" onclick="addCustomWater()">+ เพิ่ม</button>
+  </div>
+
+  <div style="border-top: 1px solid #F1F5F9; padding-top: 10px;">
+    <h4 style="font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 8px;">รายการดื่มน้ำวันนี้</h4>
+    <div id="water-logs-list" style="display: flex; flex-direction: column; gap: 6px;">
+      <div class="empty-message" style="padding: 8px 0;">ยังไม่มีบันทึกการดื่มน้ำวันนี้</div>
+    </div>
+  </div>
+</div>
+
+<!-- SLEEP TRACKER CARD -->
+<div class="glass-card" id="sleep-tracker-card">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <h3 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">😴 ติดตามการนอน</h3>
+    <button type="button" class="submit-btn" style="width: auto; margin-top: 0; padding: 6px 12px; font-size: 11px; background: #4F46E5; box-shadow: none;" onclick="toggleSleepForm()">➕ บันทึกการนอน</button>
+  </div>
+
+  <div class="if-meta-grid">
+    <div class="if-meta-cell">
+      <span>คืนล่าสุด</span>
+      <strong id="sleep-latest-hours">- ชม.</strong>
+    </div>
+    <div class="if-meta-cell">
+      <span>เฉลี่ย 7 วัน (เป้า <span id="sleep-target-lbl">7.5</span> ชม.)</span>
+      <strong id="sleep-avg-hours">- ชม.</strong>
+    </div>
+  </div>
+
+  <div id="sleep-bars-chart" class="sleep-bars-wrap"></div>
+
+  <div id="sleep-form-box" class="if-inline-editor" style="display: none; margin-bottom: 12px;">
+    <div class="form-row">
+      <div class="form-group">
+        <label for="sleep-bed-time">เวลาเข้านอน</label>
+        <input type="time" id="sleep-bed-time" class="form-control" value="23:00" onchange="previewSleepDuration()">
+      </div>
+      <div class="form-group">
+        <label for="sleep-wake-time">เวลาตื่นนอน</label>
+        <input type="time" id="sleep-wake-time" class="form-control" value="06:30" onchange="previewSleepDuration()">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="sleep-duration-input">รวม (ชั่วโมง)</label>
+        <input type="number" id="sleep-duration-input" class="form-control" step="0.25" min="0.5" max="24" value="7.5">
+      </div>
+      <div class="form-group">
+        <label>คุณภาพการนอน</label>
+        <div id="sleep-quality-stars" style="display: flex; gap: 4px;">
+          <button type="button" class="star-btn" data-q="1" onclick="selectSleepQuality(1)">1</button>
+          <button type="button" class="star-btn" data-q="2" onclick="selectSleepQuality(2)">2</button>
+          <button type="button" class="star-btn" data-q="3" onclick="selectSleepQuality(3)">3</button>
+          <button type="button" class="star-btn active" data-q="4" onclick="selectSleepQuality(4)">4</button>
+          <button type="button" class="star-btn" data-q="5" onclick="selectSleepQuality(5)">5</button>
+        </div>
+      </div>
+    </div>
+    <div class="form-group" style="margin-bottom: 8px;">
+      <input type="text" id="sleep-note-input" class="form-control" maxlength="200" placeholder="หมายเหตุเพิ่มเติม (เช่น หลับสนิท / ตื่นกลางดึก)">
+    </div>
+    <div style="display: flex; gap: 8px;">
+      <button type="button" class="submit-btn" style="flex: 2; margin-top: 0; background: #4F46E5;" onclick="saveSleepEntry()">💾 บันทึกการนอน</button>
+      <button type="button" class="if-btn-secondary" onclick="toggleSleepForm(false)">ปิด</button>
+    </div>
+  </div>
+
+  <div style="border-top: 1px solid #F1F5F9; padding-top: 10px;">
+    <h4 style="font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 8px;">ประวัติการนอนล่าสุด</h4>
+    <div id="sleep-history-list" style="display: flex; flex-direction: column; gap: 6px;">
+      <div class="empty-message" style="padding: 8px 0;">ยังไม่มีข้อมูลการนอน</div>
+    </div>
+  </div>
+</div>
+
+<!-- MEDICATION & VITAMIN CHECKLIST CARD -->
+<div class="glass-card" id="med-tracker-card">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <div>
+      <h3 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">💊 ยาและวิตามินวันนี้</h3>
+      <span id="med-progress-text" style="font-size: 11px; color: var(--text-secondary);">กินแล้ว 0 / 0 รายการ</span>
+    </div>
+    <button type="button" class="submit-btn" style="width: auto; margin-top: 0; padding: 6px 12px; font-size: 11px; background: var(--color-teal); box-shadow: none;" onclick="toggleMedForm()">➕ เพิ่มยา/วิตามิน</button>
+  </div>
+
+  <div id="med-form-box" class="if-inline-editor" style="display: none; margin-bottom: 12px;">
+    <div class="form-row">
+      <div class="form-group">
+        <label for="med-name-input">ชื่อยา / วิตามิน</label>
+        <input type="text" id="med-name-input" class="form-control" maxlength="100" placeholder="เช่น วิตามินซี, ยาความดัน">
+      </div>
+      <div class="form-group">
+        <label for="med-dosage-input">ขนาด / ปริมาณ</label>
+        <input type="text" id="med-dosage-input" class="form-control" maxlength="60" placeholder="เช่น 1 เม็ด / 500mg">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="med-period-input">ช่วงเวลา</label>
+        <select id="med-period-input" class="form-control">
+          <option value="morning">🌅 เช้า</option>
+          <option value="noon">☀️ กลางวัน</option>
+          <option value="evening">🌆 เย็น</option>
+          <option value="bedtime">🌙 ก่อนนอน</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="med-timing-input">มื้ออาหาร</label>
+        <select id="med-timing-input" class="form-control">
+          <option value="after_meal">หลังอาหาร</option>
+          <option value="before_meal">ก่อนอาหาร</option>
+          <option value="with_meal">พร้อมอาหาร</option>
+          <option value="anytime">เวลาใดก็ได้</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group" style="margin-bottom: 8px;">
+      <label for="med-time-input">เวลาเตือนโดยประมาณ (ไม่บังคับ)</label>
+      <input type="time" id="med-time-input" class="form-control" value="08:00">
+    </div>
+    <div style="display: flex; gap: 8px;">
+      <button type="button" class="submit-btn" style="flex: 2; margin-top: 0;" onclick="saveMedicationEntry()">💾 เพิ่มรายการ</button>
+      <button type="button" class="if-btn-secondary" onclick="toggleMedForm(false)">ปิด</button>
+    </div>
+  </div>
+
+  <div id="med-checklist-container" style="display: flex; flex-direction: column; gap: 8px;">
+    <div class="empty-message" style="padding: 10px 0;">ยังไม่มีรายการยาหรือวิตามินประจำ</div>
+  </div>
+</div>
+
+<script>
+  var selectedIfProtocol = "16:8";
+  var ifTimerInterval = null;
+
+  function toBangkokDatetimeLocalValue(isoStr) {
+    var d = isoStr ? new Date(isoStr) : new Date();
+    if (isNaN(d.getTime())) d = new Date();
+    var bkk = new Date(d.getTime() + 7 * 3600000);
+    return bkk.toISOString().substring(0, 16);
+  }
+
+  function formatDurationHMS(totalSeconds) {
+    var s = Math.max(0, Math.floor(totalSeconds));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var sec = s % 60;
+    return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0");
+  }
+
+  function selectIfProtocol(protocol) {
+    selectedIfProtocol = protocol;
+    document.querySelectorAll("#if-protocol-chips .if-chip").forEach(function(btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-protocol") === protocol);
+    });
+    var customWrap = document.getElementById("if-custom-hours-wrap");
+    if (customWrap) {
+      customWrap.style.display = protocol === "custom" ? "block" : "none";
+    }
+    if (!globalData || !globalData.fasting || !globalData.fasting.active) {
+      var hrs = getSelectedIfTargetHours();
+      var sub = document.getElementById("if-timer-sub");
+      if (sub) sub.innerText = "สูตร " + protocol.toUpperCase() + " (เป้า " + hrs + " ชม.)";
+    }
+  }
+
+  function getSelectedIfTargetHours() {
+    var map = { "14:10": 14, "16:8": 16, "18:6": 18, "20:4": 20 };
+    if (selectedIfProtocol === "custom") {
+      var val = parseFloat((document.getElementById("if-custom-hours-input") || {}).value);
+      return isFinite(val) && val > 0 ? val : 16;
+    }
+    return map[selectedIfProtocol] || 16;
+  }
+
+  function toggleIfBackdateInput(checked) {
+    var wrap = document.getElementById("if-backdate-wrap");
+    var inp = document.getElementById("if-backdate-input");
+    if (wrap) wrap.style.display = checked ? "block" : "none";
+    if (checked && inp && !inp.value) {
+      inp.value = toBangkokDatetimeLocalValue();
+    }
+  }
+
+  function toggleIfStartEditor() {
+    var box = document.getElementById("if-edit-start-box");
+    var inp = document.getElementById("if-edit-start-input");
+    if (!box) return;
+    var show = box.style.display === "none";
+    box.style.display = show ? "block" : "none";
+    if (show && inp && globalData && globalData.fasting && globalData.fasting.active) {
+      inp.value = toBangkokDatetimeLocalValue(globalData.fasting.startTimeIso);
+    }
+  }
+
+  function updateIfRingVisual(percent, color) {
+    var circle = document.getElementById("if-progress-circle");
+    if (!circle) return;
+    var radius = circle.r.baseVal.value;
+    var circumference = radius * 2 * Math.PI;
+    circle.style.strokeDasharray = circumference + " " + circumference;
+    var offset = circumference - (Math.min(1, Math.max(0, percent / 100)) * circumference);
+    circle.style.strokeDashoffset = offset;
+    circle.style.stroke = color || "var(--color-teal)";
+  }
+
+  function computeMetabolicStageClient(elapsedMinutes) {
+    if (elapsedMinutes < 240) return { label: "ย่อยอาหารและดูดซึม", desc: "ระดับน้ำตาลและอินซูลินเริ่มค่อยๆ ลดลง" };
+    if (elapsedMinutes < 720) return { label: "ระดับน้ำตาลคงที่", desc: "ร่างกายเริ่มดึงไกลโคเจนสะสมมาใช้" };
+    if (elapsedMinutes < 960) return { label: "โหมดเผาผลาญไขมัน", desc: "อินซูลินลดต่ำ ร่างกายสลายไขมันสะสมมากขึ้น" };
+    if (elapsedMinutes < 1440) return { label: "คีโตซิสและฟื้นฟูเซลล์", desc: "เผาผลาญไขมันเต็มที่และเริ่ม Autophagy" };
+    return { label: "Autophagy ระดับลึก", desc: "ฟื้นฟูเซลล์ระดับสูง อย่าลืมดื่มน้ำให้เพียงพอ" };
+  }
+
+  function tickIfTimer(active) {
+    if (!active) return;
+    var startMs = new Date(active.startTimeIso).getTime();
+    var targetMs = (active.targetHours || 16) * 3600000;
+    var elapsedSec = Math.max(0, (Date.now() - startMs) / 1000);
+    var elapsedMin = Math.floor(elapsedSec / 60);
+    var pct = Math.min(100, Math.round((elapsedSec * 1000 / targetMs) * 100));
+    var goalReached = elapsedSec * 1000 >= targetMs;
+    var remSec = Math.max(0, Math.ceil((targetMs - elapsedSec * 1000) / 1000));
+    var remH = Math.floor(remSec / 3600);
+    var remM = Math.floor((remSec % 3600) / 60);
+
+    document.getElementById("if-mode-label").innerText = goalReached ? "ครบเป้าแล้ว!" : ("ฟาสต์ " + (active.protocol || "16:8"));
+    document.getElementById("if-timer-display").innerText = formatDurationHMS(elapsedSec);
+    document.getElementById("if-timer-sub").innerText = goalReached
+      ? "เกินเป้า +" + Math.floor((elapsedSec * 1000 - targetMs) / 60000) + " นาที"
+      : "เหลืออีก " + remH + " ชม. " + remM + " นาที";
+    document.getElementById("if-progress-pct").innerText = pct + "%";
+
+    var stage = computeMetabolicStageClient(elapsedMin);
+    document.getElementById("if-stage-title").innerText = "🔥 " + stage.label;
+    document.getElementById("if-stage-desc").innerText = stage.desc;
+    updateIfRingVisual(pct, goalReached ? "var(--color-emerald)" : "var(--color-teal)");
+  }
+
+  function renderHealthIfPanel(data) {
+    var fasting = (data && data.fasting) || { active: null, preferredProtocol: "16:8", preferredTargetHours: 16, completed7Days: 0, history: [] };
+    var water = (data && data.water) || { totalMl: 0, targetMl: 2000, remainingMl: 2000, percent: 0, mode: "auto", note: "", logs: [] };
+
+    if (ifTimerInterval) {
+      clearInterval(ifTimerInterval);
+      ifTimerInterval = null;
+    }
+
+    document.getElementById("if-7day-badge").innerText = "สัปดาห์นี้ " + (fasting.completed7Days || 0) + " รอบ";
+
+    var active = fasting.active;
+    var activeBox = document.getElementById("if-active-details");
+    var idleBox = document.getElementById("if-idle-controls");
+    var editBox = document.getElementById("if-edit-start-box");
+    if (editBox) editBox.style.display = "none";
+
+    if (active) {
+      selectIfProtocol(["14:10", "16:8", "18:6", "20:4"].indexOf(active.protocol) >= 0 ? active.protocol : "custom");
+      if (selectedIfProtocol === "custom") {
+        var customInp = document.getElementById("if-custom-hours-input");
+        if (customInp) customInp.value = active.targetHours || 16;
+      }
+      activeBox.style.display = "block";
+      idleBox.style.display = "none";
+      document.getElementById("if-start-label").innerText = active.startLabel || "-";
+      document.getElementById("if-end-label").innerText = active.targetEndLabel || "-";
+      tickIfTimer(active);
+      ifTimerInterval = setInterval(function() {
+        if (globalData && globalData.fasting && globalData.fasting.active) {
+          tickIfTimer(globalData.fasting.active);
+        }
+      }, 1000);
+    } else {
+      activeBox.style.display = "none";
+      idleBox.style.display = "block";
+      var pref = fasting.preferredProtocol || "16:8";
+      selectIfProtocol(["14:10", "16:8", "18:6", "20:4"].indexOf(pref) >= 0 ? pref : "custom");
+      document.getElementById("if-mode-label").innerText = "พร้อมเริ่ม";
+      document.getElementById("if-timer-display").innerText = "00:00:00";
+      updateIfRingVisual(0, "var(--color-teal)");
+    }
+
+    // Fasting History
+    var histEl = document.getElementById("if-history-list");
+    if (!fasting.history || fasting.history.length === 0) {
+      histEl.innerHTML = '<div class="empty-message" style="padding: 10px 0;">ยังไม่มีประวัติการทำ IF</div>';
+    } else {
+      histEl.innerHTML = fasting.history.slice(0, 5).map(function(h) {
+        var dh = Math.floor((h.durationMinutes || 0) / 60);
+        var dm = (h.durationMinutes || 0) % 60;
+        var badgeBg = h.status === "completed" ? "#DCFCE7" : (h.status === "cancelled" ? "#F1F5F9" : "#FEF3C7");
+        var badgeColor = h.status === "completed" ? "#15803D" : (h.status === "cancelled" ? "#64748B" : "#B45309");
+        var badgeText = h.status === "completed" ? "สำเร็จ ✅" : (h.status === "cancelled" ? "ยกเลิก" : "จบก่อนเป้า");
+        return '<div class="if-history-item">' +
+          '<div><strong>' + escapeHtml(h.protocol || "16:8") + '</strong> • ' + dh + ' ชม. ' + dm + ' น.<div style="font-size:10px;color:var(--text-secondary);">' + escapeHtml(h.startLabel || "") + ' → ' + escapeHtml(h.endLabel || "") + '</div></div>' +
+          '<span class="if-status-pill" style="background:' + badgeBg + ';color:' + badgeColor + ';">' + badgeText + '</span>' +
+        '</div>';
+      }).join("");
+    }
+
+    // Food tab active fasting indicator
+    var foodIfBanner = document.getElementById("food-active-if-banner");
+    if (foodIfBanner) {
+      if (active) {
+        var eH = Math.floor((active.elapsedMinutes || 0) / 60);
+        var eM = (active.elapsedMinutes || 0) % 60;
+        foodIfBanner.style.display = "flex";
+        document.getElementById("food-active-if-text").innerText = "⏱️ กำลังฟาสต์ (" + active.protocol + ") มาแล้ว " + eH + " ชม. " + eM + " นาที";
+      } else {
+        foodIfBanner.style.display = "none";
+      }
+    }
+
+    // Water Tracker UI
+    var isKidney = water.mode === "monitor_clinician_target_required";
+    var kidneyNotice = document.getElementById("water-kidney-notice");
+    var targetBadge = document.getElementById("water-target-badge");
+    var targetInline = document.getElementById("water-target-inline");
+    var remText = document.getElementById("water-remaining-text");
+    var fillWater = document.getElementById("fill-water");
+
+    document.getElementById("water-total-ml").innerText = (water.totalMl || 0).toLocaleString();
+
+    if (isKidney) {
+      kidneyNotice.style.display = "block";
+      kidneyNotice.innerText = "⚠️ " + (water.note || "โหมดติดตามสำหรับโรคไต: กรุณายึดปริมาณน้ำตามคำแนะนำแพทย์");
+      targetBadge.innerText = water.targetMl > 0 ? ("แพทย์กำหนด " + water.targetMl.toLocaleString() + " ml") : "โหมดติดตาม";
+      targetInline.innerText = water.targetMl > 0 ? (" / " + water.targetMl.toLocaleString() + " ml") : " ml วันนี้";
+      remText.innerText = "ติดตามตามคำแนะนำแพทย์";
+      fillWater.style.width = water.targetMl > 0 ? Math.min(100, Math.round((water.totalMl / water.targetMl) * 100)) + "%" : "0%";
+    } else {
+      kidneyNotice.style.display = "none";
+      var tMl = water.targetMl || 2000;
+      var pct = Math.min(100, Math.round(((water.totalMl || 0) / tMl) * 100));
+      var rem = Math.max(0, tMl - (water.totalMl || 0));
+      targetBadge.innerText = "เป้า " + tMl.toLocaleString() + " ml";
+      targetInline.innerText = " / " + tMl.toLocaleString() + " ml";
+      remText.innerText = rem === 0 ? "ครบเป้าแล้ว! 🎉" : ("เหลืออีก " + rem.toLocaleString() + " ml");
+      remText.style.color = rem === 0 ? "var(--color-emerald)" : "#0284C7";
+      fillWater.style.width = pct + "%";
+    }
+
+    var waterListEl = document.getElementById("water-logs-list");
+    if (!water.logs || water.logs.length === 0) {
+      waterListEl.innerHTML = '<div class="empty-message" style="padding: 8px 0;">ยังไม่มีบันทึกการดื่มน้ำวันนี้</div>';
+    } else {
+      waterListEl.innerHTML = water.logs.map(function(w) {
+        return '<div class="if-history-item">' +
+          '<div><strong>💧 +' + w.amountMl + ' ml</strong> <span style="font-size:10px;color:var(--text-secondary);">• ' + escapeHtml(w.time || "") + ' น.</span></div>' +
+          '<button type="button" class="delete-btn" onclick="deleteWaterEntry(' + w.id + ')">🗑️</button>' +
+        '</div>';
+      }).join("");
+    }
+
+    renderSleepSection(data && data.sleep);
+    renderMedicationSection(data && data.medications);
+  }
+
+  var selectedSleepQuality = 4;
+
+  function selectSleepQuality(q) {
+    selectedSleepQuality = q;
+    document.querySelectorAll("#sleep-quality-stars .star-btn").forEach(function(btn) {
+      btn.classList.toggle("active", parseInt(btn.getAttribute("data-q"), 10) === q);
+    });
+  }
+
+  function toggleSleepForm(forceState) {
+    var box = document.getElementById("sleep-form-box");
+    if (!box) return;
+    var show = typeof forceState === "boolean" ? forceState : (box.style.display === "none");
+    box.style.display = show ? "block" : "none";
+    if (show) previewSleepDuration();
+  }
+
+  function previewSleepDuration() {
+    var bed = (document.getElementById("sleep-bed-time") || {}).value;
+    var wake = (document.getElementById("sleep-wake-time") || {}).value;
+    if (!bed || !wake) return;
+    var bp = bed.split(":"), wp = wake.split(":");
+    var bMins = parseInt(bp[0], 10) * 60 + parseInt(bp[1], 10);
+    var wMins = parseInt(wp[0], 10) * 60 + parseInt(wp[1], 10);
+    if (wMins <= bMins) wMins += 24 * 60;
+    var hrs = Math.round(((wMins - bMins) / 60) * 100) / 100;
+    var inp = document.getElementById("sleep-duration-input");
+    if (inp && isFinite(hrs) && hrs > 0) inp.value = hrs;
+  }
+
+  function renderSleepSection(sleepData) {
+    var sleep = sleepData || { targetHours: 7.5, latest: null, avg7Days: 0, history: [] };
+    document.getElementById("sleep-target-lbl").innerText = sleep.targetHours || 7.5;
+    document.getElementById("sleep-latest-hours").innerText = sleep.latest ? (sleep.latest.durationHours + " ชม.") : "- ชม.";
+    document.getElementById("sleep-avg-hours").innerText = sleep.avg7Days > 0 ? (sleep.avg7Days + " ชม.") : "- ชม.";
+
+    var barsEl = document.getElementById("sleep-bars-chart");
+    var hist = (sleep.history || []).slice().reverse();
+    if (hist.length === 0) {
+      barsEl.innerHTML = '<div class="empty-message" style="width:100%;padding:12px 0;">ยังไม่มีกราฟประวัติการนอน 7 วัน</div>';
+    } else {
+      var target = sleep.targetHours || 7.5;
+      barsEl.innerHTML = hist.map(function(item) {
+        var hPct = Math.min(100, Math.max(12, Math.round((item.durationHours / 10) * 100)));
+        var barColor = item.durationHours >= target ? "#10B981" : "#6366F1";
+        return '<div class="sleep-bar-col">' +
+          '<span style="font-size:9px;font-weight:700;color:var(--text-secondary);">' + item.durationHours + 'h</span>' +
+          '<div class="sleep-bar-fill" style="height:' + hPct + '%;background:' + barColor + ';"></div>' +
+          '<span style="font-size:9px;color:var(--text-secondary);">' + escapeHtml(item.dateLabel || "") + '</span>' +
+        '</div>';
+      }).join("");
+    }
+
+    var listEl = document.getElementById("sleep-history-list");
+    if (!sleep.history || sleep.history.length === 0) {
+      listEl.innerHTML = '<div class="empty-message" style="padding: 8px 0;">ยังไม่มีข้อมูลการนอน</div>';
+    } else {
+      listEl.innerHTML = sleep.history.slice(0, 5).map(function(item) {
+        var stars = "★".repeat(item.quality || 3) + "☆".repeat(Math.max(0, 5 - (item.quality || 3)));
+        var timeInfo = (item.bedTime && item.wakeTime) ? (item.bedTime + "–" + item.wakeTime) : item.dateLabel;
+        return '<div class="if-history-item">' +
+          '<div><strong>😴 ' + item.durationHours + ' ชม.</strong> <span style="color:#F59E0B;font-size:11px;">' + stars + '</span>' +
+          '<div style="font-size:10px;color:var(--text-secondary);">' + escapeHtml(item.dateLabel || "") + ' • ' + escapeHtml(timeInfo) + (item.note ? (" • " + escapeHtml(item.note)) : "") + '</div></div>' +
+          '<button type="button" class="delete-btn" onclick="deleteSleepEntry(' + item.id + ')">🗑️</button>' +
+        '</div>';
+      }).join("");
+    }
+  }
+
+  function saveSleepEntry() {
+    var data = {
+      bedTime: (document.getElementById("sleep-bed-time") || {}).value || "",
+      wakeTime: (document.getElementById("sleep-wake-time") || {}).value || "",
+      durationHours: parseFloat((document.getElementById("sleep-duration-input") || {}).value) || 0,
+      quality: selectedSleepQuality,
+      note: (document.getElementById("sleep-note-input") || {}).value || ""
+    };
+    if (!data.durationHours || data.durationHours < 0.5 || data.durationHours > 24) {
+      alert("กรุณาระบุชั่วโมงการนอน 0.5 - 24 ชั่วโมง");
+      return;
+    }
+    toggleSleepForm(false);
+    showLoadingOverlay("กำลังบันทึกการนอน...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          document.getElementById("sleep-note-input").value = "";
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("บันทึกการนอนไม่สำเร็จ: " + (err.message || err));
+        })
+        .logUserSleep(currentUserId, data);
+    } else {
+      setTimeout(function() {
+        var entry = {
+          id: Date.now(),
+          sleepDate: new Date().toISOString().slice(0, 10),
+          dateLabel: "วันนี้",
+          bedTime: data.bedTime,
+          wakeTime: data.wakeTime,
+          durationHours: data.durationHours,
+          quality: data.quality,
+          note: data.note
+        };
+        globalData.sleep.history.unshift(entry);
+        globalData.sleep.latest = entry;
+        var sSum = globalData.sleep.history.slice(0, 7).reduce(function(acc, x) { return acc + (x.durationHours || 0); }, 0);
+        globalData.sleep.avg7Days = Math.round((sSum / Math.min(7, globalData.sleep.history.length)) * 10) / 10;
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 250);
+    }
+  }
+
+  function deleteSleepEntry(rowIndex) {
+    if (!confirm("ต้องการลบข้อมูลการนอนนี้ใช่หรือไม่?")) return;
+    showLoadingOverlay("กำลังลบรายการนอน...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("ลบไม่สำเร็จ: " + (err.message || err));
+        })
+        .deleteUserSleepLog(currentUserId, rowIndex);
+    } else {
+      setTimeout(function() {
+        globalData.sleep.history = (globalData.sleep.history || []).filter(function(x) { return x.id !== rowIndex; });
+        globalData.sleep.latest = globalData.sleep.history[0] || null;
+        var sHist = globalData.sleep.history.slice(0, 7);
+        globalData.sleep.avg7Days = sHist.length > 0 ? Math.round((sHist.reduce(function(acc, x) { return acc + (x.durationHours || 0); }, 0) / sHist.length) * 10) / 10 : 0;
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 250);
+    }
+  }
+
+  function toggleMedForm(forceState) {
+    var box = document.getElementById("med-form-box");
+    if (!box) return;
+    var show = typeof forceState === "boolean" ? forceState : (box.style.display === "none");
+    box.style.display = show ? "block" : "none";
+  }
+
+  function renderMedicationSection(medsData) {
+    var meds = medsData || { totalCount: 0, takenCount: 0, items: [] };
+    document.getElementById("med-progress-text").innerText = "กินแล้ว " + (meds.takenCount || 0) + " / " + (meds.totalCount || 0) + " รายการ";
+
+    var periodLabels = { morning: "🌅 เช้า", noon: "☀️ กลางวัน", evening: "🌆 เย็น", bedtime: "🌙 ก่อนนอน" };
+    var timingLabels = { before_meal: "ก่อนอาหาร", after_meal: "หลังอาหาร", with_meal: "พร้อมอาหาร", anytime: "เวลาใดก็ได้" };
+
+    var container = document.getElementById("med-checklist-container");
+    if (!meds.items || meds.items.length === 0) {
+      container.innerHTML = '<div class="empty-message" style="padding: 10px 0;">ยังไม่มีรายการยาหรือวิตามินประจำ</div>';
+      return;
+    }
+
+    container.innerHTML = meds.items.map(function(item) {
+      var cls = item.taken ? "med-item-row taken" : "med-item-row";
+      var pText = periodLabels[item.period] || "ประจำวัน";
+      var tText = timingLabels[item.mealTiming] || "";
+      var subParts = [pText, tText];
+      if (item.dosage) subParts.push(escapeHtml(item.dosage));
+      if (item.scheduleTime) subParts.push(escapeHtml(item.scheduleTime) + " น.");
+      if (item.taken && item.takenAt) subParts.push("กินเมื่อ " + escapeHtml(item.takenAt) + " น.");
+      return '<div class="' + cls + '">' +
+        '<button type="button" class="med-check-btn" onclick="toggleMedicationEntry(\'' + escapeHtml(item.medId) + '\')">' + (item.taken ? "✓" : "") + '</button>' +
+        '<div style="flex:1;min-width:0;">' +
+          '<div style="font-size:13px;font-weight:700;color:var(--text-primary);">' + escapeHtml(item.medName) + '</div>' +
+          '<div style="font-size:11px;color:var(--text-secondary);">' + subParts.filter(Boolean).join(" • ") + '</div>' +
+        '</div>' +
+        '<button type="button" class="delete-btn" onclick="deleteMedicationEntry(\'' + escapeHtml(item.medId) + '\')">🗑️</button>' +
+      '</div>';
+    }).join("");
+  }
+
+  function saveMedicationEntry() {
+    var data = {
+      medName: (document.getElementById("med-name-input") || {}).value.trim(),
+      dosage: (document.getElementById("med-dosage-input") || {}).value.trim(),
+      period: (document.getElementById("med-period-input") || {}).value || "morning",
+      mealTiming: (document.getElementById("med-timing-input") || {}).value || "after_meal",
+      scheduleTime: (document.getElementById("med-time-input") || {}).value || ""
+    };
+    if (!data.medName) {
+      alert("กรุณาระบุชื่อยาหรือวิตามิน");
+      return;
+    }
+    toggleMedForm(false);
+    showLoadingOverlay("กำลังเพิ่มรายการยา...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          document.getElementById("med-name-input").value = "";
+          document.getElementById("med-dosage-input").value = "";
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("เพิ่มรายการยาไม่สำเร็จ: " + (err.message || err));
+        })
+        .saveUserMedication(currentUserId, data);
+    } else {
+      setTimeout(function() {
+        globalData.medications.items.push({
+          medId: "med_" + Date.now(),
+          medName: data.medName,
+          dosage: data.dosage,
+          period: data.period,
+          mealTiming: data.mealTiming,
+          scheduleTime: data.scheduleTime,
+          taken: false,
+          takenAt: ""
+        });
+        globalData.medications.totalCount = globalData.medications.items.length;
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 250);
+    }
+  }
+
+  function toggleMedicationEntry(medId) {
+    showLoadingOverlay("กำลังอัปเดตสถานะ...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("อัปเดตไม่สำเร็จ: " + (err.message || err));
+        })
+        .toggleUserMedication(currentUserId, medId);
+    } else {
+      setTimeout(function() {
+        var found = (globalData.medications.items || []).find(function(x) { return x.medId === medId; });
+        if (found) {
+          found.taken = !found.taken;
+          found.takenAt = found.taken ? new Date().toTimeString().substring(0, 5) : "";
+        }
+        globalData.medications.takenCount = globalData.medications.items.filter(function(x) { return x.taken; }).length;
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 200);
+    }
+  }
+
+  function deleteMedicationEntry(medId) {
+    if (!confirm("ต้องการลบรายการยา/วิตามินนี้ออกจากตารางประจำใช่หรือไม่?")) return;
+    showLoadingOverlay("กำลังลบรายการยา...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("ลบไม่สำเร็จ: " + (err.message || err));
+        })
+        .deleteUserMedication(currentUserId, medId);
+    } else {
+      setTimeout(function() {
+        globalData.medications.items = (globalData.medications.items || []).filter(function(x) { return x.medId !== medId; });
+        globalData.medications.totalCount = globalData.medications.items.length;
+        globalData.medications.takenCount = globalData.medications.items.filter(function(x) { return x.taken; }).length;
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 200);
+    }
+  }
+
+  function startIfSession() {
+    var protocol = selectedIfProtocol;
+    var targetHours = getSelectedIfTargetHours();
+    var backdateChecked = document.getElementById("if-backdate-toggle").checked;
+    var startTimeIso = backdateChecked ? document.getElementById("if-backdate-input").value : null;
+    if (backdateChecked && !startTimeIso) {
+      alert("กรุณาระบุวันและเวลาเริ่มฟาสต์");
+      return;
+    }
+
+    showLoadingOverlay("กำลังเริ่มจับเวลา IF...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          document.getElementById("if-backdate-toggle").checked = false;
+          toggleIfBackdateInput(false);
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("เริ่มจับเวลา IF ไม่สำเร็จ: " + (err.message || err));
+        })
+        .startUserFasting(currentUserId, protocol, targetHours, startTimeIso);
+    } else {
+      setTimeout(function() {
+        var startD = startTimeIso ? new Date(startTimeIso + "+07:00") : new Date();
+        globalData.fasting.active = {
+          id: Date.now(),
+          protocol: protocol === "custom" ? (targetHours + "h") : protocol,
+          targetHours: targetHours,
+          startTimeIso: startD.toISOString(),
+          startLabel: "วันนี้ " + startD.toTimeString().substring(0, 5),
+          targetEndLabel: "พรุ่งนี้",
+          elapsedMinutes: Math.max(0, Math.round((Date.now() - startD.getTime()) / 60000)),
+          remainingMinutes: Math.max(0, targetHours * 60),
+          progressPercent: 0,
+          goalReached: false
+        };
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 300);
+    }
+  }
+
+  function saveIfStartTime() {
+    var newVal = document.getElementById("if-edit-start-input").value;
+    if (!newVal) {
+      alert("กรุณาระบุเวลาเริ่ม");
+      return;
+    }
+    showLoadingOverlay("กำลังอัปเดตเวลาเริ่ม IF...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("แก้ไขเวลาไม่สำเร็จ: " + (err.message || err));
+        })
+        .updateUserFastingStart(currentUserId, newVal, null, null);
+    } else {
+      setTimeout(function() {
+        if (globalData.fasting && globalData.fasting.active) {
+          var d = new Date(newVal + "+07:00");
+          globalData.fasting.active.startTimeIso = d.toISOString();
+          globalData.fasting.active.startLabel = d.toTimeString().substring(0, 5);
+        }
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 300);
+    }
+  }
+
+  function endIfSession(cancelOnly) {
+    if (cancelOnly && !confirm("ต้องการยกเลิกรอบฟาสต์นี้ใช่หรือไม่?")) return;
+    showLoadingOverlay(cancelOnly ? "กำลังยกเลิกรอบฟาสต์..." : "กำลังบันทึกรอบฟาสต์...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("ทำรายการไม่สำเร็จ: " + (err.message || err));
+        })
+        .endUserFasting(currentUserId, null, "", !!cancelOnly);
+    } else {
+      setTimeout(function() {
+        var act = globalData.fasting && globalData.fasting.active;
+        if (act) {
+          var mins = Math.max(0, Math.round((Date.now() - new Date(act.startTimeIso).getTime()) / 60000));
+          var met = mins >= (act.targetHours || 16) * 60;
+          globalData.fasting.history.unshift({
+            id: act.id,
+            protocol: act.protocol,
+            targetHours: act.targetHours,
+            startLabel: act.startLabel,
+            endLabel: "เมื่อสักครู่",
+            durationMinutes: mins,
+            status: cancelOnly ? "cancelled" : (met ? "completed" : "ended_early")
+          });
+          if (!cancelOnly && met) globalData.fasting.completed7Days = (globalData.fasting.completed7Days || 0) + 1;
+          globalData.fasting.active = null;
+        }
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 300);
+    }
+  }
+
+  function quickAddWater(ml) {
+    showLoadingOverlay("กำลังบันทึกน้ำดื่ม +" + ml + " ml...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("บันทึกน้ำดื่มไม่สำเร็จ: " + (err.message || err));
+        })
+        .logUserWater(currentUserId, ml);
+    } else {
+      setTimeout(function() {
+        globalData.water.totalMl += ml;
+        globalData.water.logs.unshift({ id: Date.now(), amountMl: ml, time: new Date().toTimeString().substring(0, 5) });
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 250);
+    }
+  }
+
+  function addCustomWater() {
+    var inp = document.getElementById("water-custom-ml");
+    var ml = parseInt(inp.value, 10);
+    if (!ml || ml <= 0 || ml > 5000) {
+      alert("กรุณาระบุปริมาณน้ำ 1 - 5,000 ml");
+      return;
+    }
+    inp.value = "";
+    quickAddWater(ml);
+  }
+
+  function deleteWaterEntry(rowIndex) {
+    if (!confirm("ต้องการลบรายการดื่มน้ำนี้ใช่หรือไม่?")) return;
+    showLoadingOverlay("กำลังลบรายการ...");
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("ลบไม่สำเร็จ: " + (err.message || err));
+        })
+        .deleteUserWaterLog(currentUserId, rowIndex);
+    } else {
+      setTimeout(function() {
+        var target = (globalData.water.logs || []).find(function(x) { return x.id === rowIndex; });
+        if (target) globalData.water.totalMl = Math.max(0, globalData.water.totalMl - target.amountMl);
+        globalData.water.logs = (globalData.water.logs || []).filter(function(x) { return x.id !== rowIndex; });
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 250);
+    }
+  }
+</script>

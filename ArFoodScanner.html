@@ -1,0 +1,458 @@
+<style>
+  .ar-stage {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0F172A;
+    margin: 10px auto;
+    display: none;
+  }
+  .ar-stage img {
+    display: block;
+    max-width: 100%;
+    max-height: 360px;
+    width: auto;
+    height: auto;
+  }
+  .ar-box {
+    position: absolute;
+    border: 2px solid #2DD4BF;
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.45), 0 0 14px rgba(20, 184, 166, 0.5);
+    pointer-events: none;
+    transition: all 0.2s ease;
+  }
+  .ar-box.inactive {
+    border-color: rgba(148, 163, 184, 0.65);
+    box-shadow: none;
+    opacity: 0.45;
+  }
+  .ar-box.focused {
+    border-color: #F59E0B;
+    box-shadow: 0 0 18px rgba(245, 158, 11, 0.7);
+  }
+  .ar-pin {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    background: rgba(15, 23, 42, 0.84);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #FFFFFF;
+    border: 1px solid rgba(45, 212, 191, 0.75);
+    border-radius: 10px;
+    padding: 4px 8px;
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: nowrap;
+    max-width: 170px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    z-index: 5;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  }
+  .ar-pin.inactive {
+    opacity: 0.5;
+    border-color: #94A3B8;
+  }
+  .ar-pin.focused {
+    border-color: #F59E0B;
+    z-index: 8;
+  }
+  .ar-pin strong {
+    color: #5EEAD4;
+    font-family: 'Outfit', sans-serif;
+  }
+  .ar-item-card {
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    background: #FFFFFF;
+  }
+  .ar-item-card.focused {
+    border-color: #F59E0B;
+    background: #FFFBEB;
+  }
+  .ar-mult-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .ar-mult-btn {
+    flex: 1;
+    border: 1px solid #CBD5E1;
+    background: #F8FAFC;
+    color: var(--text-primary);
+    border-radius: 8px;
+    padding: 4px 0;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .ar-mult-btn.active {
+    background: #0F766E;
+    border-color: #0F766E;
+    color: #FFFFFF;
+  }
+</style>
+
+<!-- SNAPSHOT AR FOOD SCANNER MODAL -->
+<div class="modal-overlay" id="ar-scanner-modal">
+  <div class="modal-content" style="max-width: 460px;">
+    <div class="modal-header">
+      <h2>📷 สแกนอาหาร AR แสดงแคลอรี</h2>
+      <button class="close-modal-btn" onclick="toggleArScannerModal(false)">&times;</button>
+    </div>
+
+    <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">
+      ถ่ายรูปอาหารบนโต๊ะ AI จะปักป้ายแคลอรีลอยบนแต่ละจาน ให้คุณเลือกจานที่ทานจริงและปรับสัดส่วนก่อนบันทึก
+    </p>
+
+    <input type="file" id="ar-photo-input" accept="image/*" capture="environment" style="display: none;" onchange="handleArPhotoSelected(this)">
+    <button type="button" id="ar-pick-photo-btn" class="submit-btn" style="margin-top: 0; background: linear-gradient(135deg, #0EA5E9, #14B8A6);" onclick="triggerArPhotoInput()">
+      📷 ถ่ายรูป / เลือกรูปอาหาร
+    </button>
+
+    <div id="ar-status-msg" style="font-size: 12px; color: var(--text-secondary); text-align: center; margin-top: 10px;"></div>
+
+    <div id="ar-stage" class="ar-stage">
+      <img id="ar-preview-img" alt="AR Food Preview">
+      <div id="ar-overlays-layer" style="position: absolute; inset: 0;"></div>
+    </div>
+
+    <div id="ar-items-list" style="margin-top: 8px;"></div>
+
+    <button type="button" id="ar-save-batch-btn" class="submit-btn" style="display: none; margin-top: 8px; background: #10B981;" onclick="saveSelectedArItems()">
+      ✅ บันทึกจานที่เลือก
+    </button>
+  </div>
+</div>
+
+<script>
+  var arDetectedItems = [];
+  var arFocusedIndex = -1;
+
+  function toggleArScannerModal(show) {
+    var modal = document.getElementById("ar-scanner-modal");
+    if (!modal) return;
+    modal.classList.toggle("active", show);
+  }
+
+  function triggerArPhotoInput() {
+    var inp = document.getElementById("ar-photo-input");
+    if (inp) {
+      inp.value = "";
+      inp.click();
+    }
+  }
+
+  function compressImageToJpegBase64(file, maxDim, quality, cb) {
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+      var img = new Image();
+      img.onload = function() {
+        var w = img.width;
+        var h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        var canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        var dataUrl = canvas.toDataURL("image/jpeg", quality || 0.75);
+        var base64 = dataUrl.split(",")[1] || "";
+        cb(dataUrl, base64, "image/jpeg");
+      };
+      img.onerror = function() {
+        cb(null, null, null);
+      };
+      img.src = ev.target.result;
+    };
+    reader.onerror = function() {
+      cb(null, null, null);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleArPhotoSelected(inputEl) {
+    var file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+
+    var statusEl = document.getElementById("ar-status-msg");
+    var stageEl = document.getElementById("ar-stage");
+    var previewImg = document.getElementById("ar-preview-img");
+    var overlaysEl = document.getElementById("ar-overlays-layer");
+    var listEl = document.getElementById("ar-items-list");
+    var saveBtn = document.getElementById("ar-save-batch-btn");
+
+    var pickBtn = document.getElementById("ar-pick-photo-btn");
+    if (pickBtn) pickBtn.disabled = true;
+    var enablePickBtn = function() {
+      if (pickBtn) pickBtn.disabled = false;
+    };
+
+    arDetectedItems = [];
+    arFocusedIndex = -1;
+    overlaysEl.innerHTML = "";
+    listEl.innerHTML = "";
+    saveBtn.style.display = "none";
+    statusEl.innerText = "⏳ กำลังย่อภาพและวิเคราะห์ตำแหน่งอาหารด้วย AR AI...";
+
+    compressImageToJpegBase64(file, 1024, 0.75, function(dataUrl, base64, mimeType) {
+      if (!dataUrl || !base64) {
+        enablePickBtn();
+        statusEl.innerText = "❌ ไม่สามารถอ่านไฟล์รูปภาพนี้ได้";
+        return;
+      }
+      previewImg.src = dataUrl;
+      stageEl.style.display = "block";
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            enablePickBtn();
+            if (!res || res.ok === false) {
+              statusEl.innerText = "⚠️ ระบบวิเคราะห์ภาพขัดข้องชั่วคราว กรุณาลองใหม่";
+              return;
+            }
+            initArItemsFromResponse(res.items || []);
+          })
+          .withFailureHandler(function(err) {
+            enablePickBtn();
+            statusEl.innerText = "❌ วิเคราะห์ภาพไม่สำเร็จ: " + (err.message || err);
+          })
+          .scanFoodAR(currentUserId, base64, mimeType);
+      } else {
+        setTimeout(function() {
+          enablePickBtn();
+          initArItemsFromResponse([
+            {
+              food_name: "ข้าวผัดกะเพราอกไก่",
+              calories: 480, protein: 30, carbs: 56, fat: 14, sugar: 3, sodium: 640, cholesterol: 65, phosphorus: 220, potassium: 410,
+              ingredients: "ข้าวหอมมะลิ, อกไก่, ใบกะเพรา", meal_type: "lunch",
+              box_2d: [220, 120, 780, 620]
+            },
+            {
+              food_name: "ไข่ดาว",
+              calories: 140, protein: 7, carbs: 1, fat: 11, sugar: 0, sodium: 90, cholesterol: 185, phosphorus: 95, potassium: 65,
+              ingredients: "ไข่ไก่, น้ำมันพืช", meal_type: "lunch",
+              box_2d: [280, 420, 520, 660]
+            }
+          ]);
+        }, 500);
+      }
+    });
+  }
+
+  function initArItemsFromResponse(items) {
+    var statusEl = document.getElementById("ar-status-msg");
+    if (!items || items.length === 0) {
+      arDetectedItems = [];
+      statusEl.innerText = "📷 ยังไม่พบอาหารในภาพนี้ ลองถ่ายใหม่อีกครั้งครับ";
+      renderArView();
+      return;
+    }
+    arDetectedItems = items.map(function(it) {
+      return {
+        raw: it,
+        selected: true,
+        multiplier: 1
+      };
+    });
+    arFocusedIndex = 0;
+    statusEl.innerText = "✅ ตรวจพบ " + arDetectedItems.length + " รายการ — แตะป้ายหรือปรับสัดส่วนที่ทานจริง";
+    renderArView();
+  }
+
+  function renderArView() {
+    var overlaysEl = document.getElementById("ar-overlays-layer");
+    var listEl = document.getElementById("ar-items-list");
+    var saveBtn = document.getElementById("ar-save-batch-btn");
+
+    if (!arDetectedItems || arDetectedItems.length === 0) {
+      overlaysEl.innerHTML = "";
+      listEl.innerHTML = "";
+      saveBtn.style.display = "none";
+      return;
+    }
+
+    var placedPins = [];
+    var overlayHtml = "";
+
+    arDetectedItems.forEach(function(entry, idx) {
+      var box = entry.raw.box_2d || [200, 200, 800, 800];
+      var topPct = box[0] / 10;
+      var leftPct = box[1] / 10;
+      var heightPct = Math.max(8, (box[2] - box[0]) / 10);
+      var widthPct = Math.max(8, (box[3] - box[1]) / 10);
+
+      var pinTop = Math.max(12, topPct);
+      var pinLeft = Math.min(82, Math.max(18, leftPct + widthPct / 2));
+
+      // Simple collision offset so overlapping pins stay readable
+      for (var p = 0; p < placedPins.length; p++) {
+        if (Math.abs(placedPins[p].top - pinTop) < 9 && Math.abs(placedPins[p].left - pinLeft) < 28) {
+          pinTop = Math.min(92, pinTop + 11);
+        }
+      }
+      placedPins.push({ top: pinTop, left: pinLeft });
+
+      var scaledCal = Math.round((entry.raw.calories || 0) * entry.multiplier);
+      var stateCls = (!entry.selected ? " inactive" : "") + (arFocusedIndex === idx ? " focused" : "");
+
+      overlayHtml += '<div class="ar-box' + stateCls + '" style="top:' + topPct + '%;left:' + leftPct + '%;width:' + widthPct + '%;height:' + heightPct + '%;"></div>';
+      overlayHtml += '<button type="button" class="ar-pin' + stateCls + '" style="top:' + pinTop + '%;left:' + pinLeft + '%;" onclick="focusArItem(' + idx + ')">' +
+        escapeHtml(entry.raw.food_name) + ' <strong>' + scaledCal + ' kcal</strong>' +
+      '</button>';
+    });
+    overlaysEl.innerHTML = overlayHtml;
+
+    var totalSelectedCal = 0;
+    var selectedCount = 0;
+    var multOptions = [0.5, 1, 1.5, 2];
+
+    listEl.innerHTML = arDetectedItems.map(function(entry, idx) {
+      var m = entry.multiplier;
+      var cal = Math.round((entry.raw.calories || 0) * m);
+      var pro = Math.round((entry.raw.protein || 0) * m);
+      var carb = Math.round((entry.raw.carbs || 0) * m);
+      var fat = Math.round((entry.raw.fat || 0) * m);
+      if (entry.selected) {
+        totalSelectedCal += cal;
+        selectedCount++;
+      }
+
+      var multBtns = multOptions.map(function(opt) {
+        return '<button type="button" class="ar-mult-btn' + (m === opt ? ' active' : '') + '" onclick="setArMultiplier(' + idx + ',' + opt + ')">' + opt + 'x</button>';
+      }).join("");
+
+      return '<div class="ar-item-card' + (arFocusedIndex === idx ? ' focused' : '') + '" onclick="focusArItem(' + idx + ')">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+          '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;" onclick="event.stopPropagation()">' +
+            '<input type="checkbox" ' + (entry.selected ? 'checked' : '') + ' onchange="toggleArItemSelected(' + idx + ', this.checked)">' +
+            '<span style="font-size:13px;font-weight:700;color:var(--text-primary);">' + escapeHtml(entry.raw.food_name) + '</span>' +
+          '</label>' +
+          '<strong style="font-size:13px;color:#F97316;">' + cal + ' kcal</strong>' +
+        '</div>' +
+        '<div style="font-size:10px;color:var(--text-secondary);margin-top:4px;">P:' + pro + 'g • C:' + carb + 'g • F:' + fat + 'g</div>' +
+        '<div class="ar-mult-row" onclick="event.stopPropagation()">' + multBtns + '</div>' +
+      '</div>';
+    }).join("");
+
+    if (selectedCount > 0) {
+      saveBtn.style.display = "block";
+      saveBtn.innerText = "✅ บันทึก " + selectedCount + " จานที่เลือก (+" + totalSelectedCal + " kcal)";
+    } else {
+      saveBtn.style.display = "none";
+    }
+  }
+
+  function focusArItem(idx) {
+    arFocusedIndex = idx;
+    renderArView();
+  }
+
+  function toggleArItemSelected(idx, checked) {
+    if (!arDetectedItems[idx]) return;
+    arDetectedItems[idx].selected = !!checked;
+    renderArView();
+  }
+
+  function setArMultiplier(idx, mult) {
+    if (!arDetectedItems[idx]) return;
+    arDetectedItems[idx].multiplier = mult;
+    renderArView();
+  }
+
+  function saveSelectedArItems() {
+    var payloadItems = arDetectedItems.filter(function(e) { return e.selected; }).map(function(e) {
+      var r = e.raw;
+      var m = e.multiplier || 1;
+      return {
+        food_name: m === 1 ? r.food_name : (r.food_name + " (" + m + "x)"),
+        meal_type: r.meal_type || "lunch",
+        calories: Math.round((r.calories || 0) * m),
+        protein: Math.round((r.protein || 0) * m),
+        carbs: Math.round((r.carbs || 0) * m),
+        fat: Math.round((r.fat || 0) * m),
+        sugar: Math.round((r.sugar || 0) * m),
+        sodium: Math.round((r.sodium || 0) * m),
+        cholesterol: Math.round((r.cholesterol || 0) * m),
+        phosphorus: Math.round((r.phosphorus || 0) * m),
+        potassium: Math.round((r.potassium || 0) * m),
+        ingredients: r.ingredients || "",
+        photo_url: "ar_snapshot"
+      };
+    });
+
+    if (payloadItems.length === 0) return;
+
+    toggleArScannerModal(false);
+    showLoadingOverlay("กำลังบันทึกอาหารจาก AR...");
+
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(summary) {
+          renderDashboard(summary);
+          hideLoadingOverlay();
+          if (summary && summary.fasting && summary.fasting.active) {
+            if (confirm("บันทึกอาหารสำเร็จ! ⏱️ คุณกำลังฟาสต์ (" + summary.fasting.active.protocol + ") อยู่ ต้องการจบการฟาสต์ตอนนี้เลยไหม?")) {
+              endIfSession(false);
+            }
+          }
+        })
+        .withFailureHandler(function(err) {
+          hideLoadingOverlay();
+          alert("บันทึกอาหารไม่สำเร็จ: " + (err.message || err));
+        })
+        .logFoodBatchEntry(currentUserId, payloadItems);
+    } else {
+      setTimeout(function() {
+        payloadItems.forEach(function(item) {
+          globalData.foodList.unshift({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            name: item.food_name,
+            meal: item.meal_type,
+            calories: item.calories,
+            protein: item.protein,
+            carbs: item.carbs,
+            fat: item.fat,
+            sugar: item.sugar,
+            sodium: item.sodium,
+            cholesterol: item.cholesterol,
+            phosphorus: item.phosphorus,
+            potassium: item.potassium,
+            ingredients: item.ingredients,
+            time: new Date().toTimeString().substring(0, 5)
+          });
+          globalData.nutrition.consumed += item.calories;
+          globalData.nutrition.net += item.calories;
+          globalData.nutrition.remaining -= item.calories;
+          globalData.nutrition.macros.protein += item.protein;
+          globalData.nutrition.macros.carbs += item.carbs;
+          globalData.nutrition.macros.fat += item.fat;
+          if (globalData.nutrition.micros) {
+            globalData.nutrition.micros.sugar = (globalData.nutrition.micros.sugar || 0) + (item.sugar || 0);
+            globalData.nutrition.micros.sodium = (globalData.nutrition.micros.sodium || 0) + (item.sodium || 0);
+            globalData.nutrition.micros.cholesterol = (globalData.nutrition.micros.cholesterol || 0) + (item.cholesterol || 0);
+            globalData.nutrition.micros.phosphorus = (globalData.nutrition.micros.phosphorus || 0) + (item.phosphorus || 0);
+            globalData.nutrition.micros.potassium = (globalData.nutrition.micros.potassium || 0) + (item.potassium || 0);
+          }
+        });
+        renderDashboard(globalData);
+        hideLoadingOverlay();
+      }, 300);
+    }
+  }
+</script>

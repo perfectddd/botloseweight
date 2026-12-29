@@ -105,11 +105,14 @@ function doPost(e) {
       return ContentService.createTextOutput("OK");
     }
     
+    var latestReplyToken = "";
     for (var i = 0; i < events.length; i++) {
       var event = events[i];
       lineUserId = (event.source && event.source.userId) ? event.source.userId : "unknown";
+      var replyToken = event.replyToken || "";
+      latestReplyToken = replyToken;
       
-      // Handle only message events
+      // Handle message and postback events
       if (event.type === "message") {
         // Ensure user exists/is registered
         ensureUserRegistered(lineUserId);
@@ -117,31 +120,34 @@ function doPost(e) {
         var message = event.message;
         
         if (message.type === "text") {
-          handleTextMessage(lineUserId, message.text);
+          handleTextMessage(lineUserId, message.text, replyToken);
         } else if (message.type === "image") {
-          handleImageMessage(lineUserId, message.id);
+          handleImageMessage(lineUserId, message.id, replyToken);
         } else {
           // Unsupported message type reply
-          pushMessage(lineUserId, {
+          sendLineMessage(lineUserId, replyToken, {
             type: "text",
             text: "สวัสดีครับ! บอทรองรับข้อความสำหรับบันทึกอาหาร/น้ำหนัก/ออกกำลังกาย และรูปอาหาร รูป workout หรือผลตรวจเลือดครับ 🍽️🏃"
           });
         }
+      } else if (event.type === "postback") {
+        ensureUserRegistered(lineUserId);
+        handlePostbackEvent(lineUserId, event.postback ? event.postback.data : "", replyToken);
       }
     }
   } catch (err) {
     Logger.log("doPost Error: " + err.message);
     logErrorToSheet("webhook_doPost", lineUserId, err, postDataString);
     
-    // Attempt to notify user via Push API
+    // Attempt to notify user via Reply API first to protect push quota
     if (lineUserId && lineUserId !== "unknown") {
       try {
-        pushMessage(lineUserId, {
+        sendLineMessage(lineUserId, latestReplyToken, {
           type: "text",
           text: "❌ เกิดข้อผิดพลาดของระบบ: " + err.message + "\n\nระบบได้บันทึกปัญหานี้แล้ว ทีมผู้ดูแลจะรีบดำเนินการแก้ไขให้โดยเร็วที่สุดครับ"
         });
-      } catch (pushErr) {
-        Logger.log("Failed to push error notification: " + pushErr.message);
+      } catch (notifyErr) {
+        Logger.log("Failed to send error notification: " + notifyErr.message);
       }
     }
   }
@@ -203,28 +209,193 @@ function getLineUserProfile(lineUserId) {
 /**
  * Route text inputs: Classifies user message and performs appropriate logging
  */
-function handleTextMessage(lineUserId, text) {
+function safeGetActiveFasting(lineUserId) {
+  try {
+    return typeof getActiveFasting === "function" ? getActiveFasting(lineUserId) : null;
+  } catch (e) {
+    Logger.log("safeGetActiveFasting error: " + e.message);
+    return null;
+  }
+}
+
+/**
+ * Resolves a "HH:mm" clock string or offset minutes (in GMT+7) to an ISO timestamp.
+ */
+function resolveFastingTimestampIso(timeStr, offsetMinutes) {
+  var now = new Date();
+  var off = parseInt(offsetMinutes || 0, 10);
+  if (isFinite(off) && off > 0) {
+    return new Date(now.getTime() - off * 60000).toISOString();
+  }
+  var clean = String(timeStr || "").trim();
+  var match = clean.match(/^(\d{1,2}):(\d{2})$/);
+  if (match) {
+    var hh = parseInt(match[1], 10);
+    var mm = parseInt(match[2], 10);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      var bkkNow = new Date(now.getTime() + 7 * 3600000);
+      var year = bkkNow.getUTCFullYear();
+      var month = String(bkkNow.getUTCMonth() + 1).padStart(2, "0");
+      var day = String(bkkNow.getUTCDate()).padStart(2, "0");
+      var candidate = new Date(year + "-" + month + "-" + day + "T" + String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0") + ":00+07:00");
+      if (candidate.getTime() > now.getTime() + 5 * 60000) {
+        candidate = new Date(candidate.getTime() - 24 * 3600000);
+      }
+      return candidate.toISOString();
+    }
+  }
+  return null;
+}
+
+/**
+ * Shared handler for IF actions from LINE text shortcuts or Gemini intent.
+ */
+function handleFastingIntent(lineUserId, intent, replyToken) {
+  var action = String((intent && intent.action) || "status").toLowerCase();
+  if (action === "start") {
+    var user = getUser(lineUserId) || {};
+    var protocol = (intent && intent.protocol) || user.if_protocol || "16:8";
+    var targetHours = (intent && intent.target_hours > 0) ? intent.target_hours : (parseFloat(user.if_target_hours) || 0);
+    var startIso = resolveFastingTimestampIso(intent && intent.time_str, intent && intent.offset_minutes);
+    var res = startFasting(lineUserId, protocol, targetHours, startIso);
+    if (res.alreadyActive) {
+      sendFlexFastingStatus(lineUserId, "คุณกำลังฟาสต์อยู่แล้วครับ", res.active, replyToken, "active");
+    } else {
+      sendFlexFastingStatus(lineUserId, "เริ่มจับเวลา IF แล้ว!", res.active, replyToken, "active");
+    }
+    return;
+  }
+  if (action === "end" || action === "cancel") {
+    var endIso = resolveFastingTimestampIso(intent && intent.time_str, intent && intent.offset_minutes);
+    var cancelOnly = action === "cancel";
+    var endRes = endFasting(lineUserId, endIso, cancelOnly ? "ยกเลิกจาก LINE" : "", cancelOnly);
+    if (endRes.noActive) {
+      sendFlexFastingStatus(lineUserId, "ยังไม่มีรอบฟาสต์ที่กำลังทำอยู่", null, replyToken, "idle");
+    } else {
+      sendFlexFastingStatus(lineUserId, cancelOnly ? "ยกเลิกรอบฟาสต์แล้ว" : "จบการฟาสต์สำเร็จ!", endRes.session, replyToken, "ended");
+    }
+    return;
+  }
+  var active = getActiveFasting(lineUserId);
+  sendFlexFastingStatus(lineUserId, active ? "สถานะ IF ปัจจุบัน" : "สถานะ IF", active, replyToken, active ? "active" : "idle");
+}
+
+function handleTextMessage(lineUserId, text, replyToken) {
   var trimmed = text.trim().toLowerCase();
   
   // Custom dashboard trigger command
   if (trimmed === "dashboard" || trimmed === "แดชบอร์ด" || trimmed === "สรุป" || trimmed === "รายงาน") {
     var liffUrl = getLiffUrl(lineUserId);
-    pushMessage(lineUserId, {
+    sendLineMessage(lineUserId, replyToken, {
       type: "text",
       text: "📊 รายงานสุขภาพของคุณ\n\nท่านสามารถเปิดดูประวัติแคลอรี สารอาหารหลัก และความคืบหน้าการลดน้ำหนักได้ที่ลิงก์ด้านล่างนี้เลยครับ:\n" + liffUrl
     });
     return;
   }
   
+  // Fast deterministic IF & Water shortcuts (zero Gemini latency)
+  if (trimmed === "if" || trimmed === "เช็ก if" || trimmed === "เช็ค if" || trimmed === "สถานะ if" || trimmed === "ดู if") {
+    handleFastingIntent(lineUserId, { action: "status" }, replyToken);
+    return;
+  }
+  var startIfMatch = trimmed.match(/^(?:เริ่ม\s*if|เริ่มฟาสต์|start\s*if)(?:\s+(\d{1,2}[:\/\-]\d{1,2}|\d{1,2}))?$/i);
+  if (startIfMatch) {
+    var argProto = startIfMatch[1] || "";
+    var argHours = 0;
+    if (/^\d{1,2}$/.test(argProto)) {
+      var hNum = Math.max(1, Math.min(72, parseInt(argProto, 10)));
+      argHours = hNum;
+      argProto = hNum < 24 ? (hNum + ":" + (24 - hNum)) : ("Custom (" + hNum + "h)");
+    }
+    handleFastingIntent(lineUserId, { action: "start", protocol: argProto, target_hours: argHours }, replyToken);
+    return;
+  }
+  if (trimmed === "จบ if" || trimmed === "จบฟาสต์" || trimmed === "ออกฟาสต์" || trimmed === "หยุดฟาสต์" || trimmed === "end if") {
+    handleFastingIntent(lineUserId, { action: "end" }, replyToken);
+    return;
+  }
+  var waterMatch = trimmed.match(/^(?:ดื่มน้ำ|กินน้ำ|น้ำเปล่า|water)\s+(\d{1,5})\s*(?:ml|มล\.?)?$/i);
+  if (waterMatch) {
+    var quickMl = parseInt(waterMatch[1], 10);
+    if (quickMl > 0 && quickMl <= 5000) {
+      logWater(lineUserId, quickMl, "line_text");
+      var quickWaterSummary = getTodayWaterSummary(lineUserId);
+      sendFlexWaterLog(lineUserId, quickMl, quickWaterSummary, replyToken);
+      return;
+    }
+    sendLineMessage(lineUserId, replyToken, {
+      type: "text",
+      text: "💧 กรุณาระบุปริมาณน้ำดื่มระหว่าง 1 ถึง 5,000 ml ครับ"
+    });
+    return;
+  }
+
+  if (trimmed === "เช็กยา" || trimmed === "เช็คยา" || trimmed === "ยาวันนี้" || trimmed === "รายการยา" || trimmed === "วิตามินวันนี้") {
+    var medChecklist = getTodayMedicationChecklist(lineUserId);
+    sendFlexMedicationChecklist(lineUserId, medChecklist, replyToken);
+    return;
+  }
+
+  if (trimmed === "สรุปรายสัปดาห์" || trimmed === "รายสัปดาห์" || trimmed === "weekly" || trimmed === "streak" || trimmed === "สตรีค") {
+    var weeklyReport = getWeeklyReport(lineUserId);
+    sendFlexWeeklyReport(lineUserId, weeklyReport, replyToken);
+    return;
+  }
+
   // Call Gemini once to classify and parse everything (prevents timeouts)
   var result = analyzeUserInput(text);
   
-  if (result.type === "weight") {
+  if (result.type === "water") {
+    var waterMl = Math.max(50, Math.min(5000, Math.round(parseFloat(result.amount_ml) || 250)));
+    logWater(lineUserId, waterMl, "line_text");
+    var waterSummary = getTodayWaterSummary(lineUserId);
+    sendFlexWaterLog(lineUserId, waterMl, waterSummary, replyToken);
+  } else if (result.type === "fasting") {
+    handleFastingIntent(lineUserId, result, replyToken);
+  } else if (result.type === "sleep") {
+    var hasSleepHours = parseFloat(result.duration_hours || 0) >= 0.5;
+    var hasBedWake = Boolean(result.bed_time && result.wake_time);
+    if (!hasSleepHours && !hasBedWake) {
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "😴 บอทยังไม่ทราบเวลาหรือจำนวนชั่วโมงที่นอนครับ\nลองพิมพ์เช่น \"นอน 7.5 ชม.\" หรือ \"นอน 23:30 ตื่น 06:30\" ได้เลยครับ"
+      });
+      return;
+    }
+    var sleepRecord = logSleep(lineUserId, {
+      bedTime: result.bed_time || "",
+      wakeTime: result.wake_time || "",
+      durationHours: result.duration_hours || 0,
+      quality: result.quality || 3,
+      note: result.note || ""
+    });
+    var sleepUser = getUser(lineUserId) || {};
+    var sleepSummary = getSleepSummary(lineUserId, sleepUser);
+    sendFlexSleepLog(lineUserId, sleepRecord, sleepSummary, replyToken);
+  } else if (result.type === "medication") {
+    var medAction = String(result.action || "list").toLowerCase();
+    if (medAction === "take" && (result.med_name || result.period)) {
+      var medRes = markMedicationTakenByName(lineUserId, result.med_name || "", result.period || "");
+      if (medRes.ok) {
+        sendFlexMedicationChecklist(lineUserId, medRes.checklist, replyToken, medRes.result.medName);
+      } else {
+        var fallbackChecklist = medRes.checklist || getTodayMedicationChecklist(lineUserId);
+        sendFlexMedicationChecklist(lineUserId, fallbackChecklist, replyToken);
+      }
+    } else {
+      sendFlexMedicationChecklist(lineUserId, getTodayMedicationChecklist(lineUserId), replyToken);
+    }
+  } else if (result.type === "weight") {
     // Log weight
     var weight = result.weight;
     logWeight(lineUserId, weight);
-    var summary = getDailySummary(lineUserId);
-    sendFlexWeightLog(lineUserId, weight, summary);
+    var summary = null;
+    try {
+      summary = getDailySummary(lineUserId);
+    } catch (e) {
+      Logger.log("getDailySummary error after logWeight: " + e.message);
+    }
+    sendFlexWeightLog(lineUserId, weight, summary, replyToken);
     
   } else if (result.type === "exercise") {
     // Log exercise
@@ -236,8 +407,13 @@ function handleTextMessage(lineUserId, text) {
       matched_english_name: result.matched_english_name || ""
     };
     logExercise(lineUserId, exData.name, exData.calories, exData.duration, exData.reps, "manual");
-    var summary = getDailySummary(lineUserId);
-    sendFlexExerciseLog(lineUserId, exData, summary);
+    var summary = null;
+    try {
+      summary = getDailySummary(lineUserId);
+    } catch (e) {
+      Logger.log("getDailySummary error after logExercise: " + e.message);
+    }
+    sendFlexExerciseLog(lineUserId, exData, summary, replyToken);
     
   } else {
     // Log food
@@ -271,25 +447,43 @@ function handleTextMessage(lineUserId, text) {
       foodData.phosphorus,
       foodData.potassium
     );
-    var summary = getDailySummary(lineUserId);
-    sendFlexFoodLog(lineUserId, foodData, summary);
+    var summary = null;
+    try {
+      summary = getDailySummary(lineUserId);
+    } catch (e) {
+      Logger.log("getDailySummary error after logFood: " + e.message);
+    }
+    sendFlexFoodLog(lineUserId, foodData, summary, replyToken, safeGetActiveFasting(lineUserId));
   }
 }
 
 /**
- * Downloads an image from LINE and logs food, workout, or blood-test data.
+ * Downloads image from LINE, parses with Gemini AI, and routes appropriately
  */
-function handleImageMessage(lineUserId, messageId) {
+function handleImageMessage(lineUserId, messageId, replyToken) {
   try {
     // 1. Download image content in Base64 from LINE API
     var imageData = getLineContentBase64(messageId);
     
-    // 2. Call Gemini Vision API to analyze health-image details
+    // 2. Call Gemini Vision API to analyze image details
     var analysisResult = parseFoodImage(imageData.base64, imageData.mimeType);
     
-    if (analysisResult.image_type === "blood_test") {
-      // Send Flex Message for blood test verification/confirmation
-      sendFlexBloodTestLog(lineUserId, analysisResult);
+    if (analysisResult.image_type === "medical_appointment") {
+      // Generate temporary token and store in cache for 6 hours
+      var token = Utilities.getUuid().substring(0, 8);
+      CacheService.getScriptCache().put("pending_apt_" + token, JSON.stringify(analysisResult), 21600);
+      
+      // Send interactive Flex Message with Approve / Cancel buttons
+      sendFlexAppointmentLog(lineUserId, analysisResult, token, replyToken);
+      
+    } else if (analysisResult.image_type === "blood_test") {
+      // Generate temporary token and store in cache for 6 hours
+      var token = Utilities.getUuid().substring(0, 8);
+      CacheService.getScriptCache().put("pending_bt_" + token, JSON.stringify(analysisResult), 21600);
+      
+      // Send interactive Flex Message with Approve / Cancel buttons
+      sendFlexBloodTestLog(lineUserId, analysisResult, token, replyToken);
+      
     } else if (analysisResult.image_type === "exercise") {
       var exerciseData = {
         name: analysisResult.name || "ออกกำลังกายจากรูปภาพ",
@@ -307,14 +501,15 @@ function handleImageMessage(lineUserId, messageId) {
         "image",
         "line_message_image_" + messageId
       );
-      var exerciseSummary = getDailySummary(lineUserId);
-      sendFlexExerciseLog(lineUserId, exerciseData, exerciseSummary);
-    } else if (analysisResult.image_type === "unsupported") {
-      pushMessage(lineUserId, {
-        type: "text",
-        text: "ยังไม่พบอาหาร การออกกำลังกาย หรือผลตรวจเลือดที่ชัดเจนในรูปนี้ครับ กรุณาส่งรูปที่เห็นกิจกรรม/หน้าสรุป workout ชัด ๆ หรือพิมพ์รายละเอียดเพิ่มเติมครับ"
-      });
-    } else {
+      var exerciseSummary = null;
+      try {
+        exerciseSummary = getDailySummary(lineUserId);
+      } catch (e) {
+        Logger.log("getDailySummary error in image exercise: " + e.message);
+      }
+      sendFlexExerciseLog(lineUserId, exerciseData, exerciseSummary, replyToken);
+      
+    } else if (analysisResult.image_type === "food") {
       // Log food item to Sheet
       var foodData = {
         meal_type: analysisResult.meal_type || "snack",
@@ -338,7 +533,7 @@ function handleImageMessage(lineUserId, messageId) {
         foodData.protein,
         foodData.carbs,
         foodData.fat,
-        "line_message_image_" + messageId, // Identifier of the image in logs
+        "line_message_image_" + messageId,
         foodData.sugar,
         foodData.sodium,
         foodData.cholesterol,
@@ -347,17 +542,179 @@ function handleImageMessage(lineUserId, messageId) {
         foodData.potassium
       );
       
-      // Send beautiful summary Flex Message
-      var summary = getDailySummary(lineUserId);
-      sendFlexFoodLog(lineUserId, foodData, summary);
+      // Send rich summary Flex Message
+      var summary = null;
+      try {
+        summary = getDailySummary(lineUserId);
+      } catch (e) {
+        Logger.log("getDailySummary error in image food: " + e.message);
+      }
+      sendFlexFoodLog(lineUserId, foodData, summary, replyToken, safeGetActiveFasting(lineUserId));
+      
+    } else if (analysisResult.image_type === "unsupported") {
+      // Gemini completed successfully and determined that the image is not a
+      // supported health image.
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "📷 บอทยังไม่พบข้อมูลอาหาร การออกกำลังกาย ผลตรวจเลือด หรือใบนัดแพทย์ในภาพนี้ครับ\n\n" +
+              "💡 คำแนะนำ:\n" +
+              "• ใบนัดหมายแพทย์/หมอพร้อม: ถ่ายหรือสกรีนช็อตให้เห็นวัน เวลา หรือชื่อสถานพยาบาล\n" +
+              "• ผลตรวจเลือด: ถ่ายให้เห็นตัวเลขและค่าทางเคมีในใบรายงาน\n" +
+              "• เมนูอาหาร: ถ่ายจานอาหารให้ชัดเจน\n" +
+              "• หรือสามารถพิมพ์บอกบอทได้เลยครับ 🍽️\n\n" +
+              "🔎 รหัสตรวจสอบ: IMG73-P" + (analysisResult._analysis_pass || "?") +
+              "-" + String(analysisResult._analysis_model || "unknown").replace("gemini-", "G") +
+              "-" + String(imageData.mimeType || "unknown").split(";")[0].replace("image/", "") +
+              "-" + Math.round(String(imageData.base64 || "").length / 1024) + "KB" +
+              (analysisResult.reason ? "\nผลจำแนก: " + String(analysisResult.reason).replace(/\s+/g, " ").substring(0, 160) : "")
+      });
+    } else {
+      // Do not describe API, quota, model, or invalid-response failures as a
+      // problem with the user's photo.
+      Logger.log("Image analysis unavailable: " + JSON.stringify({
+        imageType: analysisResult && analysisResult.image_type,
+        error: analysisResult && analysisResult.error
+      }));
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "⚠️ ระบบวิเคราะห์ภาพขัดข้องชั่วคราวครับ กรุณาลองส่งภาพอีกครั้งในภายหลัง หรือพิมพ์รายละเอียดให้บอทแทนได้ครับ"
+      });
     }
     
   } catch (e) {
     Logger.log("handleImageMessage Error: " + e.message);
     logErrorToSheet("handleImageMessage", lineUserId, e, "messageId: " + messageId);
-    pushMessage(lineUserId, {
+    sendLineMessage(lineUserId, replyToken, {
       type: "text",
       text: "❌ ขออภัยครับ ระบบไม่สามารถวิเคราะห์รูปภาพนี้ได้ในขณะนี้ กรุณาลองใหม่ หรือพิมพ์รายละเอียดอาหาร/การออกกำลังกายแทนครับ"
+    });
+  }
+}
+
+/**
+ * Handles LINE postback events (Approve / Cancel directly from LINE chat)
+ */
+function handlePostbackEvent(lineUserId, postbackData, replyToken) {
+  try {
+    if (!postbackData) return;
+    
+    // Parse query string parameters
+    var params = {};
+    var pairs = postbackData.split("&");
+    for (var i = 0; i < pairs.length; i++) {
+      var parts = pairs[i].split("=");
+      if (parts.length === 2) {
+        params[decodeURIComponent(parts[0])] = decodeURIComponent(parts[1]);
+      }
+    }
+    
+    var action = params.action;
+    var token = params.token;
+    
+    if (action === "approve_appointment") {
+      var cached = token ? CacheService.getScriptCache().get("pending_apt_" + token) : null;
+      if (!cached) {
+        sendLineMessage(lineUserId, replyToken, {
+          type: "text",
+          text: "⚠️ ใบนัดหมายนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ (หากต้องการบันทึกใหม่โปรดส่งภาพอีกครั้งครับ)"
+        });
+        return;
+      }
+      
+      var aptData = JSON.parse(cached);
+      logAppointment(lineUserId, aptData);
+      CacheService.getScriptCache().remove("pending_apt_" + token);
+      
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "✅ บันทึกข้อมูลใบนัดหมายแพทย์สำเร็จแล้วครับ!\n\n" +
+              "🏥 สถานพยาบาล: " + (aptData.hospital_name || "-") + "\n" +
+              "📅 วันที่นัด: " + (aptData.appointment_date || "-") + "\n" +
+              "⏰ เวลา: " + (aptData.appointment_time || "-") + "\n" +
+              "📍 แผนก/จุดตรวจ: " + (aptData.department || "-") + "\n" +
+              "📝 หมายเหตุ: " + (aptData.note || "ไม่มี") + "\n\n" +
+              "คุณสามารถตรวจสอบใบนัดหมายทั้งหมดได้ในหน้า Dashboard ครับ"
+      });
+      
+    } else if (action === "cancel_appointment") {
+      if (token) CacheService.getScriptCache().remove("pending_apt_" + token);
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "❌ ยกเลิกการบันทึกใบนัดหมายแพทย์เรียบร้อยแล้วครับ"
+      });
+      
+    } else if (action === "approve_blood_test") {
+      var cachedBt = token ? CacheService.getScriptCache().get("pending_bt_" + token) : null;
+      if (!cachedBt) {
+        sendLineMessage(lineUserId, replyToken, {
+          type: "text",
+          text: "⚠️ ข้อมูลผลตรวจเลือดนี้ได้รับการบันทึกไปแล้ว หรือหมดอายุแล้วครับ"
+        });
+        return;
+      }
+      
+      var btData = JSON.parse(cachedBt);
+      logBloodTest(
+        lineUserId,
+        btData.sugar || 0,
+        btData.cholesterol || 0,
+        btData.triglycerides || 0,
+        btData.hdl || 0,
+        btData.ldl || 0,
+        btData.uric_acid || 0,
+        btData.bun || 0,
+        btData.creatinine || 0,
+        btData.test_date || "",
+        "image_scan",
+        0,
+        btData.hba1c || 0,
+        btData.egfr || 0,
+        btData.potassium || 0,
+        btData.phosphorus || 0,
+        btData.ast || 0,
+        btData.alt || 0,
+        btData.hemoglobin || 0,
+        btData.wbc || 0,
+        btData.platelets || 0,
+        "บันทึกผ่านการสแกนภาพใบผลตรวจ"
+      );
+      CacheService.getScriptCache().remove("pending_bt_" + token);
+      
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "✅ บันทึกข้อมูลผลการตรวจเลือดเข้าสู่ระบบเรียบร้อยแล้วครับ!\n\nระบบจะนำค่าเคมีเหล่านี้ไปประมวลผลคำแนะนำทางโภชนาการสำหรับคุณโดยอัตโนมัติครับ"
+      });
+      
+    } else if (action === "end_fasting") {
+      handleFastingIntent(lineUserId, { action: "end" }, replyToken);
+    } else if (action === "cancel_fasting") {
+      handleFastingIntent(lineUserId, { action: "cancel" }, replyToken);
+    } else if (action === "start_fasting") {
+      handleFastingIntent(lineUserId, { action: "start", protocol: params.protocol || "" }, replyToken);
+    } else if (action === "take_med" && params.medId) {
+      try {
+        var takeRes = toggleMedicationTaken(lineUserId, params.medId, null, true);
+        var updatedChecklist = getTodayMedicationChecklist(lineUserId);
+        sendFlexMedicationChecklist(lineUserId, updatedChecklist, replyToken, takeRes.medName);
+      } catch (medErr) {
+        sendLineMessage(lineUserId, replyToken, {
+          type: "text",
+          text: "⚠️ " + (medErr.message || "รายการยานี้ถูกลบหรือปิดใช้งานแล้วครับ")
+        });
+      }
+    } else if (action === "cancel_blood_test") {
+      if (token) CacheService.getScriptCache().remove("pending_bt_" + token);
+      sendLineMessage(lineUserId, replyToken, {
+        type: "text",
+        text: "❌ ยกเลิกการบันทึกผลตรวจเลือดเรียบร้อยแล้วครับ"
+      });
+    }
+  } catch (err) {
+    Logger.log("handlePostbackEvent Error: " + err.message);
+    logErrorToSheet("handlePostbackEvent", lineUserId, err, postbackData);
+    sendLineMessage(lineUserId, replyToken, {
+      type: "text",
+      text: "❌ เกิดข้อผิดพลาดในการประมวลผลคำสั่ง: " + err.message
     });
   }
 }
@@ -371,7 +728,7 @@ function handleImageMessage(lineUserId, messageId) {
  */
 function getDashboardData(lineUserId, displayName) {
   ensureUserRegistered(lineUserId, displayName);
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -380,7 +737,7 @@ function getDashboardData(lineUserId, displayName) {
 function deleteFoodLogEntry(lineUserId, rowIndex) {
   var success = deleteLogEntry("FoodLogs", rowIndex, lineUserId);
   if (success) {
-    return getDailySummary(lineUserId);
+    return getDailySummary(lineUserId, { includeHealthExtras: true });
   }
   throw new Error("Failed to delete log entry.");
 }
@@ -391,7 +748,7 @@ function deleteFoodLogEntry(lineUserId, rowIndex) {
 function deleteExerciseLogEntry(lineUserId, rowIndex) {
   var success = deleteLogEntry("ExerciseLogs", rowIndex, lineUserId);
   if (success) {
-    return getDailySummary(lineUserId);
+    return getDailySummary(lineUserId, { includeHealthExtras: true });
   }
   throw new Error("Failed to delete exercise entry.");
 }
@@ -408,6 +765,21 @@ function updateUserSettings(lineUserId, data) {
   user.age = parseInt(data.age || user.age || 0);
   user.activity_level = data.activityLevel || user.activity_level || "sedentary";
   user.health_conditions = String(Object.prototype.hasOwnProperty.call(data, "healthConditions") ? data.healthConditions : (user.health_conditions || "")).trim().substring(0, 500);
+  if (Object.prototype.hasOwnProperty.call(data, "ifProtocol")) {
+    user.if_protocol = String(data.ifProtocol || "16:8").trim();
+    if (!Object.prototype.hasOwnProperty.call(data, "ifTargetHours") || !(parseFloat(data.ifTargetHours) > 0)) {
+      user.if_target_hours = parseProtocolHours(user.if_protocol);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "ifTargetHours") && parseFloat(data.ifTargetHours) > 0) {
+    user.if_target_hours = Math.max(1, Math.min(72, parseFloat(data.ifTargetHours)));
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "waterTargetMl")) {
+    user.water_target_ml = Math.max(0, parseInt(data.waterTargetMl || 0, 10) || 0);
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "sleepTargetHours")) {
+    user.sleep_target_hours = Math.max(4, Math.min(14, parseFloat(data.sleepTargetHours) || 7.5));
+  }
   
   if (data.dailyCalorieTarget) {
     user.daily_calorie_target = parseInt(data.dailyCalorieTarget);
@@ -418,7 +790,7 @@ function updateUserSettings(lineUserId, data) {
   }
   
   saveUser(user);
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -641,7 +1013,7 @@ function deleteWorkoutRoutine(lineUserId, rowIndex) {
  */
 function generateAIWorkout(lineUserId) {
   ensureUserRegistered(lineUserId);
-  var summary = getDailySummary(lineUserId);
+  var summary = getDailySummary(lineUserId, { includeHealthExtras: true });
   return generateAIWorkoutRoutine(summary.user);
 }
 
@@ -654,7 +1026,7 @@ function logWorkoutRoutineExercises(lineUserId, exercises) {
     var ex = exercises[i];
     logExercise(lineUserId, ex.name, ex.calories, ex.duration || 0, ex.reps || 0, "routine");
   }
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -663,7 +1035,7 @@ function logWorkoutRoutineExercises(lineUserId, exercises) {
  */
 function getCombinedDashboardData(lineUserId, displayName) {
   ensureUserRegistered(lineUserId, displayName);
-  var summary = getDailySummary(lineUserId);
+  var summary = getDailySummary(lineUserId, { includeHealthExtras: true });
   var routines = getRoutines(lineUserId);
   return {
     summary: summary,
@@ -677,7 +1049,7 @@ function getCombinedDashboardData(lineUserId, displayName) {
 function logUserWeight(lineUserId, weight) {
   ensureUserRegistered(lineUserId);
   logWeight(lineUserId, weight);
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -686,7 +1058,7 @@ function logUserWeight(lineUserId, weight) {
 function logUserExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source) {
   ensureUserRegistered(lineUserId);
   logExercise(lineUserId, exerciseName, caloriesBurned, durationMinutes, reps, source);
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -733,7 +1105,7 @@ function logCustomMeal(lineUserId, data) {
     numberOrZero(estimate.phosphorus),
     numberOrZero(estimate.potassium)
   );
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -749,7 +1121,7 @@ function chatWithGemini(userMessage, chatHistory, summaryContext) {
 function saveUserBloodTest(lineUserId, data) {
   ensureUserRegistered(lineUserId);
   logBloodTest(lineUserId, data);
-  return getDailySummary(lineUserId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
 }
 
 /**
@@ -759,4 +1131,218 @@ function saveWorkoutRoutinesBatch(lineUserId, routinesList) {
   ensureUserRegistered(lineUserId);
   saveRoutinesBatch(lineUserId, routinesList);
   return getRoutines(lineUserId);
+}
+
+/**
+ * Client API: Fetches user's medical appointments
+ */
+function getUserAppointments(lineUserId) {
+  ensureUserRegistered(lineUserId);
+  return getAppointments(lineUserId);
+}
+
+/**
+ * Client API: Deletes an appointment by row index
+ */
+// =========================================================================
+// Phase 1 RPCs: Intermittent Fasting (IF) & Water Tracker
+// =========================================================================
+
+function startUserFasting(lineUserId, protocol, targetHours, startTimeIso) {
+  ensureUserRegistered(lineUserId);
+  var res = startFasting(lineUserId, protocol, targetHours, startTimeIso);
+  if (!res.ok && res.alreadyActive) {
+    throw new Error("คุณมีรอบฟาสต์ที่กำลังทำอยู่แล้ว");
+  }
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function updateUserFastingStart(lineUserId, startTimeIso, protocol, targetHours) {
+  ensureUserRegistered(lineUserId);
+  var res = updateActiveFastingStart(lineUserId, startTimeIso, protocol, targetHours);
+  if (!res.ok) {
+    throw new Error("ไม่พบรอบฟาสต์ที่กำลังทำอยู่");
+  }
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function endUserFasting(lineUserId, endTimeIso, note, cancelOnly) {
+  ensureUserRegistered(lineUserId);
+  var res = endFasting(lineUserId, endTimeIso, note, cancelOnly);
+  if (!res.ok) {
+    throw new Error("ไม่พบรอบฟาสต์ที่กำลังทำอยู่");
+  }
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function logUserWater(lineUserId, amountMl) {
+  ensureUserRegistered(lineUserId);
+  logWater(lineUserId, amountMl, "dashboard");
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function deleteUserWaterLog(lineUserId, rowIndex) {
+  ensureUserRegistered(lineUserId);
+  var success = deleteWaterLog(lineUserId, rowIndex);
+  if (!success) {
+    throw new Error("ไม่สามารถลบรายการดื่มน้ำได้");
+  }
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+// =========================================================================
+// Phase 2 RPCs: Sleep Tracker & Medication Checklist
+// =========================================================================
+
+function logUserSleep(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  logSleep(lineUserId, data);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function deleteUserSleepLog(lineUserId, rowIndex) {
+  ensureUserRegistered(lineUserId);
+  var success = deleteSleepLog(lineUserId, rowIndex);
+  if (!success) {
+    throw new Error("ไม่สามารถลบรายการนอนได้");
+  }
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function saveUserMedication(lineUserId, data) {
+  ensureUserRegistered(lineUserId);
+  saveMedication(lineUserId, data);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function deleteUserMedication(lineUserId, medId) {
+  ensureUserRegistered(lineUserId);
+  var ok = deactivateMedication(lineUserId, medId);
+  if (!ok) {
+    throw new Error("ไม่สามารถลบรายการยาได้");
+  }
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function toggleUserMedication(lineUserId, medId) {
+  ensureUserRegistered(lineUserId);
+  toggleMedicationTaken(lineUserId, medId);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+// =========================================================================
+// Phase 3 RPCs: AI Meal Planner
+// =========================================================================
+
+function generateUserMealPlan(lineUserId, preferences) {
+  ensureUserRegistered(lineUserId);
+  var summary = getDailySummary(lineUserId, { includeHealthExtras: true });
+  return generateAIMealPlan(summary, preferences || {});
+}
+
+function logPlannedMeal(lineUserId, mealData) {
+  ensureUserRegistered(lineUserId);
+  mealData = mealData || {};
+  var foodName = String(mealData.food_name || mealData.foodName || "").trim();
+  if (!foodName || foodName.length > 120) {
+    throw new Error("ชื่อเมนูไม่ถูกต้อง");
+  }
+  var allowedMeals = { breakfast: true, lunch: true, dinner: true, snack: true };
+  var mealType = allowedMeals[mealData.meal_type || mealData.mealType] ? (mealData.meal_type || mealData.mealType) : "lunch";
+  var numOrZero = function(v) {
+    var n = Number(v);
+    return isFinite(n) && n > 0 ? Math.round(n) : 0;
+  };
+
+  logFood(
+    lineUserId,
+    mealType,
+    foodName,
+    numOrZero(mealData.calories),
+    numOrZero(mealData.protein),
+    numOrZero(mealData.carbs),
+    numOrZero(mealData.fat),
+    "",
+    numOrZero(mealData.sugar),
+    numOrZero(mealData.sodium),
+    numOrZero(mealData.cholesterol),
+    String(mealData.ingredients || "").trim().substring(0, 500),
+    numOrZero(mealData.phosphorus),
+    numOrZero(mealData.potassium)
+  );
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+// =========================================================================
+// Phase 4 RPCs & Optional Scheduled Push Trigger (Disabled by Default)
+// =========================================================================
+
+function getUserWeeklyReport(lineUserId) {
+  ensureUserRegistered(lineUserId);
+  return getWeeklyReport(lineUserId);
+}
+
+/**
+ * Optional GAS Time-driven Trigger for IF completion / Sunday weekly summary.
+ * Disabled by default to preserve monthly LINE Push quota.
+ * Set Script Property ENABLE_SCHEDULED_PUSH = "true" to enable.
+ */
+function sendScheduledReminders() {
+  var enabled = PropertiesService.getScriptProperties().getProperty("ENABLE_SCHEDULED_PUSH");
+  if (enabled !== "true") {
+    Logger.log("Scheduled push reminders are disabled (set ENABLE_SCHEDULED_PUSH=true to enable).");
+    return { skipped: true, reason: "disabled" };
+  }
+
+  var fastingLogs = getSheetDataAsJson("FastingLogs");
+  var cache = CacheService.getScriptCache();
+  var sentCount = 0;
+  var now = new Date();
+
+  for (var i = 0; i < fastingLogs.length; i++) {
+    var row = fastingLogs[i];
+    if (String(row.status || "").toLowerCase() !== "active") continue;
+    var uid = sanitizeUserId(row.line_user_id);
+    if (!uid) continue;
+    var info = buildActiveFastingInfo(row, now);
+    if (info.goalReached) {
+      var fastKey = info.fastId || ("row_" + info.id);
+      var dedupKey = "if_goal_notified_" + fastKey;
+      if (!cache.get(dedupKey)) {
+        var delivered = pushMessage(uid, {
+          type: "text",
+          text: "🎉 ครบเป้าหมาย IF (" + info.protocol + " / " + info.targetHours + " ชม.) แล้วครับ! พิมพ์ \"จบ IF\" หรือเปิด Dashboard เพื่อจบการฟาสต์ได้เลย"
+        });
+        if (delivered) {
+          cache.put(dedupKey, "1", 21600);
+          sentCount++;
+        }
+      }
+    }
+  }
+  return { skipped: false, sentCount: sentCount };
+}
+
+// =========================================================================
+// Phase 5 RPCs: Snapshot AR Food Scanner
+// =========================================================================
+
+function scanFoodAR(lineUserId, base64Image, mimeType) {
+  ensureUserRegistered(lineUserId);
+  var b64 = String(base64Image || "").trim();
+  if (!b64 || b64.length > 3000000) {
+    throw new Error("รูปภาพไม่ถูกต้องหรือมีขนาดใหญ่เกินไป");
+  }
+  return analyzeFoodImageAR(b64, mimeType || "image/jpeg");
+}
+
+function logFoodBatchEntry(lineUserId, items) {
+  ensureUserRegistered(lineUserId);
+  logFoodBatch(lineUserId, items);
+  return getDailySummary(lineUserId, { includeHealthExtras: true });
+}
+
+function deleteUserAppointment(lineUserId, rowIndex) {
+  ensureUserRegistered(lineUserId);
+  return deleteAppointment(lineUserId, rowIndex);
 }

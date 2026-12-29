@@ -900,10 +900,22 @@
       <div class="settings-btn" id="open-settings-btn" onclick="toggleModal(true)">⚙️</div>
     </div>
 
+    <!-- STREAKS & WEEKLY REPORT BAR -->
+    <div id="streaks-bar" style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 12px; flex-wrap: wrap;">
+      <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: 1;">
+        <span id="streak-cal-badge" style="font-size: 11px; font-weight: 700; background: #FFF7ED; color: #C2410C; border: 1px solid #FED7AA; padding: 4px 8px; border-radius: 999px;">🔥 แคล 0ว</span>
+        <span id="streak-if-badge" style="font-size: 11px; font-weight: 700; background: #F0FDFA; color: #0F766E; border: 1px solid #99F6E4; padding: 4px 8px; border-radius: 999px;">⏱️ IF 0ว</span>
+        <span id="streak-water-badge" style="font-size: 11px; font-weight: 700; background: #F0F9FF; color: #0369A1; border: 1px solid #BAE6FD; padding: 4px 8px; border-radius: 999px;">💧 น้ำ 0ว</span>
+        <span id="streak-ex-badge" style="font-size: 11px; font-weight: 700; background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; padding: 4px 8px; border-radius: 999px;">🏃 ออก 0ว</span>
+      </div>
+      <button type="button" onclick="openWeeklyReportModal()" style="border: 1px solid #CBD5E1; background: #FFFFFF; color: var(--text-primary); font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;">📊 สรุปสัปดาห์</button>
+    </div>
+
     <!-- MAIN SECTION TABS -->
     <div class="main-tabs">
-      <button id="main-food-tab" class="main-tab-btn active" onclick="switchMainTab('food')">อาหาร</button>
-      <button id="main-fitness-tab" class="main-tab-btn" onclick="switchMainTab('fitness')">การออกกำลังกาย</button>
+      <button id="main-food-tab" class="main-tab-btn active" onclick="switchMainTab('food')">🍽️ อาหาร</button>
+      <button id="main-health-tab" class="main-tab-btn" onclick="switchMainTab('health')">⏱️ สุขภาพ &amp; IF</button>
+      <button id="main-fitness-tab" class="main-tab-btn" onclick="switchMainTab('fitness')">🏃 ออกกำลังกาย</button>
     </div>
 
     <!-- CALORIE SUMMARY CARD (Overview, always shown) -->
@@ -944,7 +956,13 @@
 
     <!-- FOOD SECTION -->
     <div id="food-section">
-      <div style="display: flex; justify-content: flex-end; margin: 0 0 10px;">
+      <div id="food-active-if-banner" style="display: none; justify-content: space-between; align-items: center; gap: 8px; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 16px; padding: 10px 12px; margin-bottom: 12px;">
+        <span id="food-active-if-text" style="font-size: 12px; font-weight: 600; color: #92400E;">⏱️ กำลังฟาสต์อยู่</span>
+        <button type="button" class="submit-btn" style="width: auto; margin-top: 0; padding: 6px 10px; font-size: 11px; background: #F59E0B; box-shadow: none;" onclick="endIfSession(false)">⏹️ จบฟาสต์</button>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin: 0 0 10px;">
+        <button type="button" class="submit-btn" style="width: auto; padding: 9px 12px; font-size: 12px; margin: 0; background: #0284C7;" onclick="toggleArScannerModal(true)">📷 สแกนอาหาร AR</button>
+        <button type="button" class="submit-btn" style="width: auto; padding: 9px 14px; font-size: 12px; margin: 0; background: #6366F1;" onclick="toggleMealPlannerModal(true)">🍱 AI จัดเมนูอาหาร</button>
         <button type="button" class="submit-btn" style="width: auto; padding: 9px 14px; font-size: 12px; margin: 0; background: var(--color-teal);" onclick="toggleCustomMealModal(true)">🍲 เพิ่มเมนูทำเอง</button>
       </div>
       <!-- MACRONUTRIENTS PROGRESS -->
@@ -1094,6 +1112,11 @@
           <canvas id="calorieHistoryChart"></canvas>
         </div>
       </div>
+    </div>
+
+    <!-- HEALTH & IF SECTION -->
+    <div id="health-section" style="display: none;">
+      <?!= HtmlService.createHtmlOutputFromFile('HealthIfPanel').getContent(); ?>
     </div>
 
     <!-- FITNESS SECTION -->
@@ -1261,6 +1284,29 @@
           <span style="font-size: 10px; color: var(--text-secondary); margin-top: 4px; display: block;">*หากปล่อยว่าง ระบบจะคำนวณจาก TDEE - 500 kcal สำหรับลดน้ำหนัก</span>
         </div>
 
+        <div class="form-row">
+          <div class="form-group">
+            <label for="ifProtocol">สูตร IF ที่ใช้ประจำ</label>
+            <select id="ifProtocol" class="form-control" onchange="toggleSettingsIfCustomHours(this.value)">
+              <option value="14:10">14:10 (อด 14 ชม.)</option>
+              <option value="16:8">16:8 (อด 16 ชม.)</option>
+              <option value="18:6">18:6 (อด 18 ชม.)</option>
+              <option value="20:4">20:4 (อด 20 ชม.)</option>
+              <option value="custom">กำหนดเอง (Custom)</option>
+            </select>
+            <input type="number" id="ifTargetHours" class="form-control" style="display: none; margin-top: 6px;" min="1" max="72" step="0.5" placeholder="จำนวนชั่วโมงฟาสต์">
+          </div>
+          <div class="form-group">
+            <label for="waterTargetMl">เป้าน้ำดื่มต่อวัน (ml)</label>
+            <input type="number" id="waterTargetMl" class="form-control" min="0" max="6000" step="50" placeholder="ว่าง = น้ำหนัก × 33">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="sleepTargetHours">เป้าหมายการนอนต่อคืน (ชั่วโมง)</label>
+          <input type="number" id="sleepTargetHours" class="form-control" min="4" max="14" step="0.5" placeholder="7.5">
+        </div>
+
         <button type="submit" class="submit-btn">💾 บันทึกการตั้งค่า</button>
       </form>
       
@@ -1273,6 +1319,57 @@
           <div class="empty-message" style="grid-column: span 3; padding: 10px 0;">ยังไม่มีข้อมูลผลตรวจเลือดในระบบ</div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- WEEKLY REPORT MODAL -->
+  <div class="modal-overlay" id="weekly-report-modal">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header">
+        <h2>📊 สรุปสุขภาพรายสัปดาห์</h2>
+        <button class="close-modal-btn" onclick="toggleWeeklyReportModal(false)">&times;</button>
+      </div>
+      <div id="weekly-report-body">
+        <div style="text-align:center;padding:18px;color:var(--text-secondary);font-size:12px;">กำลังโหลดสรุปรายสัปดาห์...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI MEAL PLANNER MODAL -->
+  <div class="modal-overlay" id="meal-planner-modal">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header">
+        <h2>🍱 AI จัดเมนูอาหาร</h2>
+        <button class="close-modal-btn" onclick="toggleMealPlannerModal(false)">&times;</button>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="planner-style">สไตล์อาหาร</label>
+          <select id="planner-style" class="form-control">
+            <option value="any">ผสมผสาน / หาง่าย</option>
+            <option value="street_food">อาหารตามสั่ง / ข้าวแกง</option>
+            <option value="convenience">ร้านสะดวกซื้อ (7-Eleven)</option>
+            <option value="homemade">ทำเองที่บ้าน</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="planner-scope">ช่วงเวลา</label>
+          <select id="planner-scope" class="form-control">
+            <option value="remaining_today">มื้อที่เหลือวันนี้</option>
+            <option value="full_day">จัดเมนูทั้งวัน</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="planner-extra-note">เงื่อนไขเพิ่มเติม (ไม่บังคับ)</label>
+        <input type="text" id="planner-extra-note" class="form-control" maxlength="200" placeholder="เช่น ไม่ทานเผ็ด, เน้นโปรตีน, งบประหยัด">
+      </div>
+
+      <button type="button" id="planner-generate-btn" class="submit-btn" style="margin-top: 0; background: #6366F1;" onclick="requestAIMealPlan()">✨ ให้ AI จัดเมนูให้</button>
+
+      <div id="meal-planner-results" style="margin-top: 14px;"></div>
     </div>
   </div>
 
@@ -1803,7 +1900,51 @@
               { date: "11 Jun", consumed: 1800, burned: 350, net: 1450 },
               { date: "12 Jun", consumed: 1650, burned: 250, net: 1400 },
               { date: "13 Jun", consumed: 1420, burned: 250, net: 1170 }
-            ]
+            ],
+            fasting: {
+              active: null,
+              preferredProtocol: "16:8",
+              preferredTargetHours: 16,
+              completed7Days: 3,
+              history: [
+                { id: 1, protocol: "16:8", targetHours: 16, startLabel: "12 Jun 20:00", endLabel: "13 Jun 12:15", durationMinutes: 975, status: "completed" }
+              ]
+            },
+            water: {
+              totalMl: 1000,
+              targetMl: 2400,
+              remainingMl: 1400,
+              percent: 42,
+              mode: "auto",
+              note: "",
+              logs: [
+                { id: 1, amountMl: 500, source: "dashboard", time: "09:30" },
+                { id: 2, amountMl: 500, source: "line_text", time: "13:15" }
+              ]
+            },
+            sleep: {
+              targetHours: 7.5,
+              latest: { id: 1, sleepDate: "2026-06-13", dateLabel: "13 Jun", bedTime: "23:15", wakeTime: "06:45", durationHours: 7.5, quality: 4, note: "" },
+              avg7Days: 7.2,
+              history: [
+                { id: 1, sleepDate: "2026-06-13", dateLabel: "13 Jun", bedTime: "23:15", wakeTime: "06:45", durationHours: 7.5, quality: 4, note: "" },
+                { id: 2, sleepDate: "2026-06-12", dateLabel: "12 Jun", bedTime: "23:45", wakeTime: "06:30", durationHours: 6.8, quality: 3, note: "" }
+              ]
+            },
+            medications: {
+              totalCount: 2,
+              takenCount: 1,
+              items: [
+                { medId: "demo1", medName: "วิตามินซี 1000mg", dosage: "1 เม็ด", period: "morning", mealTiming: "after_meal", scheduleTime: "08:00", taken: true, takenAt: "08:15" },
+                { medId: "demo2", medName: "แมกนีเซียม", dosage: "1 เม็ด", period: "bedtime", mealTiming: "before_meal", scheduleTime: "22:00", taken: false, takenAt: "" }
+              ]
+            },
+            streaks: {
+              calories: { current: 4, best: 9, target: 1750 },
+              fasting: { current: 3, best: 7 },
+              water: { current: 5, best: 12, mode: "auto", targetMl: 2400 },
+              exercise: { current: 2, best: 5 }
+            }
           };
           renderDashboard(mockData);
           fetchRoutines(userId);
@@ -2007,6 +2148,20 @@
         document.getElementById("activityLevel").value = data.user.activityLevel || "sedentary";
         document.getElementById("healthConditions").value = data.user.healthConditions || "";
         document.getElementById("dailyCalorieTarget").value = data.user.dailyCalorieTarget !== calculateRecommendedCaloriesFallback(data.user) ? data.user.dailyCalorieTarget : "";
+        var ifProtoEl = document.getElementById("ifProtocol");
+        if (ifProtoEl) {
+          var pVal = data.user.ifProtocol || "16:8";
+          ifProtoEl.value = ["14:10", "16:8", "18:6", "20:4"].indexOf(pVal) >= 0 ? pVal : "custom";
+          toggleSettingsIfCustomHours(ifProtoEl.value, data.user.ifTargetHours);
+        }
+        var waterTargetEl = document.getElementById("waterTargetMl");
+        if (waterTargetEl) waterTargetEl.value = data.user.waterTargetMl > 0 ? data.user.waterTargetMl : "";
+        var sleepTargetEl = document.getElementById("sleepTargetHours");
+        if (sleepTargetEl) sleepTargetEl.value = data.user.sleepTargetHours || 7.5;
+        if (typeof renderHealthIfPanel === "function") {
+          renderHealthIfPanel(data);
+        }
+        renderStreaksBar(data.streaks);
 
         // Render Blood Summary
         renderBloodSummary(data.bloodTest);
@@ -2233,10 +2388,12 @@
       
       // Update top main tab buttons
       document.getElementById("main-food-tab").classList.toggle("active", tab === "food");
+      document.getElementById("main-health-tab").classList.toggle("active", tab === "health");
       document.getElementById("main-fitness-tab").classList.toggle("active", tab === "fitness");
       
       // Toggle sections display
       document.getElementById("food-section").style.display = tab === "food" ? "block" : "none";
+      document.getElementById("health-section").style.display = tab === "health" ? "block" : "none";
       document.getElementById("fitness-section").style.display = tab === "fitness" ? "block" : "none";
       
       // Handle Chart.js resizing/rendering issues when container is shown
@@ -2313,6 +2470,11 @@
           .withSuccessHandler(function(summary) {
             renderDashboard(summary);
             hideLoadingOverlay();
+            if (summary && summary.fasting && summary.fasting.active) {
+              if (confirm("บันทึกเมนูสำเร็จ! ⏱️ คุณกำลังฟาสต์ (" + summary.fasting.active.protocol + ") อยู่ ต้องการจบการฟาสต์ตอนนี้เลยไหม?")) {
+                endIfSession(false);
+              }
+            }
           })
           .withFailureHandler(function(err) {
             console.error(err);
@@ -2353,6 +2515,263 @@
           renderDashboard(globalData);
           hideLoadingOverlay();
         }, 800);
+      }
+    }
+
+    function renderStreaksBar(streaks) {
+      var s = streaks || { calories: { current: 0 }, fasting: { current: 0 }, water: { current: 0 }, exercise: { current: 0 } };
+      var setTxt = function(id, text) {
+        var el = document.getElementById(id);
+        if (el) el.innerText = text;
+      };
+      setTxt("streak-cal-badge", "🔥 แคล " + ((s.calories && s.calories.current) || 0) + "ว");
+      setTxt("streak-if-badge", "⏱️ IF " + ((s.fasting && s.fasting.current) || 0) + "ว");
+      setTxt("streak-water-badge", "💧 น้ำ " + ((s.water && s.water.current) || 0) + "ว");
+      setTxt("streak-ex-badge", "🏃 ออก " + ((s.exercise && s.exercise.current) || 0) + "ว");
+    }
+
+    function toggleWeeklyReportModal(show) {
+      var modal = document.getElementById("weekly-report-modal");
+      if (modal) modal.classList.toggle("active", show);
+    }
+
+    function openWeeklyReportModal() {
+      toggleWeeklyReportModal(true);
+      var bodyEl = document.getElementById("weekly-report-body");
+      bodyEl.innerHTML = '<div style="text-align:center;padding:18px;color:var(--text-secondary);font-size:12px;">⏳ กำลังประมวลผลสรุป 7 วันล่าสุด...</div>';
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(renderWeeklyReportModal)
+          .withFailureHandler(function(err) {
+            bodyEl.innerHTML = '<div style="color:var(--color-danger);font-size:12px;padding:10px;">โหลดรายงานไม่สำเร็จ: ' + escapeHtml(err.message || err) + '</div>';
+          })
+          .getUserWeeklyReport(currentUserId);
+      } else {
+        setTimeout(function() {
+          var s = (globalData && globalData.streaks) || { calories: { current: 4, best: 9 }, fasting: { current: 3, best: 7 }, water: { current: 5, best: 12 }, exercise: { current: 2, best: 5 } };
+          renderWeeklyReportModal({
+            periodLabel: "07 Jun – 13 Jun",
+            consistencyScore: 82,
+            avgCaloriesConsumed: 1660,
+            calorieTarget: 1750,
+            weightChange: -0.6,
+            fastingCompleted: 5,
+            avgWaterMl: 2150,
+            avgSleepHours: 7.2,
+            medAdherencePct: 86,
+            exerciseSessions: 4,
+            totalCaloriesBurned: 950,
+            streaks: s,
+            highlights: [
+              "⚖️ น้ำหนักลดลง 0.6 kg เทียบช่วงสัปดาห์ก่อน",
+              "🍽️ กินเฉลี่ย 1,660 kcal/วัน (อยู่ในเป้า 1,750 kcal)",
+              "⏱️ ทำ IF สำเร็จ 5 รอบใน 7 วัน"
+            ]
+          });
+        }, 300);
+      }
+    }
+
+    function renderWeeklyReportModal(report) {
+      var bodyEl = document.getElementById("weekly-report-body");
+      if (!report) {
+        bodyEl.innerHTML = '<div class="empty-message">ยังไม่มีข้อมูลสรุป</div>';
+        return;
+      }
+      var s = report.streaks || { calories: { current: 0, best: 0 }, fasting: { current: 0, best: 0 }, water: { current: 0, best: 0 }, exercise: { current: 0, best: 0 } };
+      var weightTxt = report.weightChange === null || report.weightChange === undefined
+        ? "-"
+        : (report.weightChange > 0 ? ("+" + report.weightChange + " kg") : (report.weightChange + " kg"));
+      var medTxt = report.medAdherencePct === null || report.medAdherencePct === undefined ? "-" : (report.medAdherencePct + "%");
+
+      var hlHtml = (report.highlights || []).map(function(h) {
+        return '<div style="font-size:12px;color:var(--text-primary);padding:4px 0;">• ' + escapeHtml(h) + '</div>';
+      }).join("");
+
+      bodyEl.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;background:#F0FDFA;border:1px solid #99F6E4;border-radius:14px;padding:12px;margin-bottom:12px;">' +
+          '<div><div style="font-size:11px;color:#0F766E;">ช่วงเวลา: ' + escapeHtml(report.periodLabel || "7 วันล่าสุด") + '</div>' +
+          '<div style="font-size:14px;font-weight:700;color:#0F766E;">คะแนนความสม่ำเสมอ</div></div>' +
+          '<div style="font-family:Outfit,sans-serif;font-size:26px;font-weight:700;color:#0F766E;">' + (report.consistencyScore || 0) + '%</div>' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">' +
+          '<div style="background:#F8FAFC;border-radius:12px;padding:10px;"><span style="font-size:10px;color:var(--text-secondary);display:block;">แคลฯ เฉลี่ย/วัน</span><strong style="font-size:14px;">' + (report.avgCaloriesConsumed || 0).toLocaleString() + ' kcal</strong></div>' +
+          '<div style="background:#F8FAFC;border-radius:12px;padding:10px;"><span style="font-size:10px;color:var(--text-secondary);display:block;">น้ำหนักเปลี่ยนแปลง</span><strong style="font-size:14px;color:' + (report.weightChange < 0 ? 'var(--color-emerald)' : 'var(--text-primary)') + ';">' + escapeHtml(weightTxt) + '</strong></div>' +
+          '<div style="background:#F8FAFC;border-radius:12px;padding:10px;"><span style="font-size:10px;color:var(--text-secondary);display:block;">ทำ IF สำเร็จ</span><strong style="font-size:14px;">' + (report.fastingCompleted || 0) + ' รอบ</strong></div>' +
+          '<div style="background:#F8FAFC;border-radius:12px;padding:10px;"><span style="font-size:10px;color:var(--text-secondary);display:block;">ดื่มน้ำเฉลี่ย/วัน</span><strong style="font-size:14px;">' + (report.avgWaterMl || 0).toLocaleString() + ' ml</strong></div>' +
+          '<div style="background:#F8FAFC;border-radius:12px;padding:10px;"><span style="font-size:10px;color:var(--text-secondary);display:block;">นอนเฉลี่ย/คืน</span><strong style="font-size:14px;">' + (report.avgSleepHours || 0) + ' ชม.</strong></div>' +
+          '<div style="background:#F8FAFC;border-radius:12px;padding:10px;"><span style="font-size:10px;color:var(--text-secondary);display:block;">ออกกำลัง / กินยา</span><strong style="font-size:14px;">' + (report.exerciseSessions || 0) + ' ครั้ง • ' + escapeHtml(medTxt) + '</strong></div>' +
+        '</div>' +
+        '<div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:14px;padding:10px 12px;margin-bottom:12px;">' +
+          '<div style="font-size:12px;font-weight:700;color:#92400E;margin-bottom:6px;">🔥 สถิติต่อเนื่อง (Current / Best)</div>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11px;color:#78350F;">' +
+            '<div>• คุมแคลอรี: <strong>' + s.calories.current + '</strong> / ' + s.calories.best + ' วัน</div>' +
+            '<div>• ทำ IF: <strong>' + s.fasting.current + '</strong> / ' + s.fasting.best + ' วัน</div>' +
+            '<div>• ดื่มน้ำ: <strong>' + s.water.current + '</strong> / ' + s.water.best + ' วัน</div>' +
+            '<div>• ออกกำลัง: <strong>' + s.exercise.current + '</strong> / ' + s.exercise.best + ' วัน</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="background:#F8FAFC;border-radius:14px;padding:10px 12px;">' +
+          '<div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px;">💡 ไฮไลต์สัปดาห์นี้</div>' +
+          hlHtml +
+        '</div>';
+    }
+
+    // 6.2b. AI Meal Planner Modal & Handlers
+    var currentMealPlan = null;
+
+    function toggleMealPlannerModal(show) {
+      var modal = document.getElementById("meal-planner-modal");
+      if (!modal) return;
+      modal.classList.toggle("active", show);
+    }
+
+    function requestAIMealPlan() {
+      var btn = document.getElementById("planner-generate-btn");
+      if (btn && btn.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = "⏳ กำลังจัดเมนู...";
+      }
+      var resetBtn = function() {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = "✨ ให้ AI จัดเมนูให้";
+        }
+      };
+      var preferences = {
+        style: (document.getElementById("planner-style") || {}).value || "any",
+        mealScope: (document.getElementById("planner-scope") || {}).value || "remaining_today",
+        extraNote: ((document.getElementById("planner-extra-note") || {}).value || "").trim()
+      };
+      var resultsEl = document.getElementById("meal-planner-results");
+      resultsEl.innerHTML = '<div style="text-align:center;padding:18px;color:var(--text-secondary);font-size:12px;">🤖 AI กำลังจัดเมนูตามแคลอรี โรคประจำตัว และช่วง IF ของคุณ...</div>';
+
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(function(plan) {
+            resetBtn();
+            currentMealPlan = plan;
+            renderMealPlanResults(plan);
+          })
+          .withFailureHandler(function(err) {
+            resetBtn();
+            resultsEl.innerHTML = '<div style="color:var(--color-danger);font-size:12px;padding:10px;">จัดเมนูไม่สำเร็จ: ' + escapeHtml(err.message || err) + '</div>';
+          })
+          .generateUserMealPlan(currentUserId, preferences);
+      } else {
+        setTimeout(function() {
+          resetBtn();
+          var rem = (globalData && globalData.nutrition && globalData.nutrition.remaining) || 600;
+          var demoPlan = {
+            plan_title: "แผนมื้อที่เหลือวันนี้ (Demo)",
+            eating_window_note: (globalData && globalData.fasting && globalData.fasting.active)
+              ? "คุณกำลังฟาสต์ (" + globalData.fasting.active.protocol + ") แนะนำทานมื้อนี้เมื่อเปิดช่วงกิน"
+              : "จัดสรรให้อยู่ในแคลอรีที่เหลือ (" + rem + " kcal)",
+            health_note: "โปรตีนสูง โซเดียมพอดี",
+            meals: [
+              {
+                meal_type: "dinner",
+                food_name: "เกาเหลาอกไก่ไม่ใส่กระเทียมเจียว + ข้าวกล้องครึ่งทัพพี",
+                description: "อิ่มท้อง ย่อยง่าย โปรตีนเน้นๆ",
+                calories: Math.max(250, Math.min(500, rem)),
+                protein: 32, carbs: 35, fat: 7, sugar: 2, sodium: 520, cholesterol: 65, phosphorus: 210, potassium: 380,
+                ingredients: "อกไก่ต้ม, ผักกาดขาว, ถั่วงอก, ข้าวกล้อง"
+              }
+            ]
+          };
+          currentMealPlan = demoPlan;
+          renderMealPlanResults(demoPlan);
+        }, 600);
+      }
+    }
+
+    function renderMealPlanResults(plan) {
+      var resultsEl = document.getElementById("meal-planner-results");
+      if (!plan || !Array.isArray(plan.meals) || plan.meals.length === 0) {
+        resultsEl.innerHTML = '<div class="empty-message">ไม่พบเมนูแนะนำ กรุณาลองใหม่อีกครั้ง</div>';
+        return;
+      }
+      var html = '<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;padding:10px 12px;margin-bottom:10px;">' +
+        '<div style="font-size:13px;font-weight:700;color:var(--text-primary);">' + escapeHtml(plan.plan_title || "แผนอาหารแนะนำ") + '</div>' +
+        (plan.eating_window_note ? '<div style="font-size:11px;color:#0F766E;margin-top:4px;">⏱️ ' + escapeHtml(plan.eating_window_note) + '</div>' : '') +
+        (plan.health_note ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">🩺 ' + escapeHtml(plan.health_note) + '</div>' : '') +
+      '</div>';
+
+      html += plan.meals.map(function(m, idx) {
+        return '<div style="border:1px solid #E2E8F0;border-radius:14px;padding:10px 12px;margin-bottom:8px;background:#FFFFFF;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
+            '<div>' +
+              '<span style="font-size:10px;font-weight:700;color:#6366F1;text-transform:uppercase;">' + escapeHtml(translateMeal(m.meal_type || "lunch")) + '</span>' +
+              '<div style="font-size:13px;font-weight:700;color:var(--text-primary);">' + escapeHtml(m.food_name) + '</div>' +
+            '</div>' +
+            '<strong style="font-size:13px;color:#F97316;white-space:nowrap;">' + (m.calories || 0) + ' kcal</strong>' +
+          '</div>' +
+          (m.description ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">' + escapeHtml(m.description) + '</div>' : '') +
+          '<div style="font-size:10px;color:var(--text-secondary);margin-top:6px;">P:' + (m.protein || 0) + 'g • C:' + (m.carbs || 0) + 'g • F:' + (m.fat || 0) + 'g • โซเดียม ' + (m.sodium || 0) + 'mg</div>' +
+          '<button type="button" class="submit-btn" style="margin-top:8px;padding:7px 10px;font-size:11px;background:var(--color-teal);box-shadow:none;" onclick="logMealFromPlan(' + idx + ')">➕ บันทึกมื้อนี้</button>' +
+        '</div>';
+      }).join("");
+
+      resultsEl.innerHTML = html;
+    }
+
+    function logMealFromPlan(idx) {
+      if (!currentMealPlan || !currentMealPlan.meals || !currentMealPlan.meals[idx]) return;
+      var meal = currentMealPlan.meals[idx];
+      toggleMealPlannerModal(false);
+      showLoadingOverlay("กำลังบันทึกมื้ออาหาร...");
+
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(function(summary) {
+            renderDashboard(summary);
+            hideLoadingOverlay();
+            if (summary && summary.fasting && summary.fasting.active) {
+              if (confirm("บันทึกมื้ออาหารสำเร็จ! ⏱️ คุณกำลังฟาสต์ (" + summary.fasting.active.protocol + ") อยู่ ต้องการจบการฟาสต์ตอนนี้เลยไหม?")) {
+                endIfSession(false);
+              }
+            }
+          })
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            alert("บันทึกมื้ออาหารไม่สำเร็จ: " + (err.message || err));
+          })
+          .logPlannedMeal(currentUserId, meal);
+      } else {
+        setTimeout(function() {
+          globalData.foodList.unshift({
+            id: Date.now(),
+            name: meal.food_name,
+            meal: meal.meal_type || "lunch",
+            calories: meal.calories || 0,
+            protein: meal.protein || 0,
+            carbs: meal.carbs || 0,
+            fat: meal.fat || 0,
+            sugar: meal.sugar || 0,
+            sodium: meal.sodium || 0,
+            cholesterol: meal.cholesterol || 0,
+            phosphorus: meal.phosphorus || 0,
+            potassium: meal.potassium || 0,
+            ingredients: meal.ingredients || "",
+            time: new Date().toTimeString().substring(0, 5)
+          });
+          globalData.nutrition.consumed += (meal.calories || 0);
+          globalData.nutrition.net += (meal.calories || 0);
+          globalData.nutrition.remaining -= (meal.calories || 0);
+          globalData.nutrition.macros.protein += (meal.protein || 0);
+          globalData.nutrition.macros.carbs += (meal.carbs || 0);
+          globalData.nutrition.macros.fat += (meal.fat || 0);
+          if (globalData.nutrition.micros) {
+            globalData.nutrition.micros.sugar = (globalData.nutrition.micros.sugar || 0) + (meal.sugar || 0);
+            globalData.nutrition.micros.sodium = (globalData.nutrition.micros.sodium || 0) + (meal.sodium || 0);
+            globalData.nutrition.micros.cholesterol = (globalData.nutrition.micros.cholesterol || 0) + (meal.cholesterol || 0);
+            globalData.nutrition.micros.phosphorus = (globalData.nutrition.micros.phosphorus || 0) + (meal.phosphorus || 0);
+            globalData.nutrition.micros.potassium = (globalData.nutrition.micros.potassium || 0) + (meal.potassium || 0);
+          }
+          renderDashboard(globalData);
+          hideLoadingOverlay();
+        }, 300);
       }
     }
 
@@ -2400,6 +2819,16 @@
       }
     }
 
+    function toggleSettingsIfCustomHours(protocolVal, hoursVal) {
+      var hrsInput = document.getElementById("ifTargetHours");
+      if (!hrsInput) return;
+      var show = protocolVal === "custom";
+      hrsInput.style.display = show ? "block" : "none";
+      if (show) {
+        hrsInput.value = hoursVal || hrsInput.value || 16;
+      }
+    }
+
     // 7. Toggle settings modal
     function toggleModal(show) {
       document.getElementById("settings-modal").classList.toggle("active", show);
@@ -2416,7 +2845,11 @@
         targetWeight: document.getElementById("targetWeight").value,
           activityLevel: document.getElementById("activityLevel").value,
           dailyCalorieTarget: document.getElementById("dailyCalorieTarget").value,
-          healthConditions: document.getElementById("healthConditions").value
+          healthConditions: document.getElementById("healthConditions").value,
+          ifProtocol: (document.getElementById("ifProtocol") || {}).value || "16:8",
+          ifTargetHours: ((document.getElementById("ifProtocol") || {}).value === "custom") ? ((document.getElementById("ifTargetHours") || {}).value || 16) : 0,
+          waterTargetMl: (document.getElementById("waterTargetMl") || {}).value || 0,
+          sleepTargetHours: (document.getElementById("sleepTargetHours") || {}).value || 7.5
       };
 
       document.getElementById("settings-modal").classList.remove("active");
@@ -2427,6 +2860,10 @@
       if (typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run
           .withSuccessHandler(renderDashboard)
+          .withFailureHandler(function(err) {
+            hideLoadingOverlay();
+            alert("บันทึกการตั้งค่าไม่สำเร็จ: " + (err.message || err));
+          })
           .updateUserSettings(currentUserId, data);
       } else {
         // Mock save settings in browser preview
@@ -2436,6 +2873,21 @@
           globalData.user.height = parseInt(data.height);
           globalData.user.targetWeight = parseFloat(data.targetWeight);
           globalData.user.activityLevel = data.activityLevel;
+          globalData.user.healthConditions = data.healthConditions;
+          globalData.user.ifProtocol = data.ifProtocol;
+          globalData.user.ifTargetHours = data.ifTargetHours > 0 ? parseFloat(data.ifTargetHours) : ({ "14:10": 14, "16:8": 16, "18:6": 18, "20:4": 20 }[data.ifProtocol] || 16);
+          globalData.user.waterTargetMl = parseInt(data.waterTargetMl || 0, 10) || 0;
+          globalData.user.sleepTargetHours = parseFloat(data.sleepTargetHours) || 7.5;
+          if (globalData.fasting) {
+            globalData.fasting.preferredProtocol = globalData.user.ifProtocol;
+            globalData.fasting.preferredTargetHours = globalData.user.ifTargetHours;
+          }
+          if (globalData.water && globalData.water.mode !== "monitor_clinician_target_required") {
+            globalData.water.targetMl = globalData.user.waterTargetMl > 0 ? globalData.user.waterTargetMl : 2400;
+          }
+          if (globalData.sleep) {
+            globalData.sleep.targetHours = globalData.user.sleepTargetHours;
+          }
           
           var recCal = calculateRecommendedCaloriesFallback(globalData.user);
           globalData.user.dailyCalorieTarget = data.dailyCalorieTarget ? parseInt(data.dailyCalorieTarget) : recCal;
@@ -3806,5 +4258,6 @@
       });
     });
   </script>
+  <?!= HtmlService.createHtmlOutputFromFile('ArFoodScanner').getContent(); ?>
 </body>
 </html>

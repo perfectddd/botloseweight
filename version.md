@@ -1,6 +1,6 @@
-# Version 55
+# Version 80
 
-วันที่บันทึก: 15 กรกฎาคม 2026
+วันที่บันทึก: 29 ธันวาคม 2026
 
 Deployment ID: `AKfycbyzGCyc6GxgbSWiz1UBNurnaJlKZXZOKfIACuqDW1bpyEzbI229hT7B9MXPtZTPS14Q`
 
@@ -8,14 +8,9 @@ Web App URL: https://script.google.com/macros/s/AKfycbyzGCyc6GxgbSWiz1UBNurnaJlK
 
 ## สิ่งที่ดำเนินการ
 
-- เพิ่มฟิลด์ผลตรวจเลือดสำหรับวันที่ตรวจ แหล่งที่มา ระยะเวลาอดอาหาร HbA1c, eGFR, potassium, phosphorus, AST, ALT และหมายเหตุ
-- รองรับการอ่านผลเลือดจากรูปผ่าน AI และกรอก/ตรวจทานผลเลือดด้วยตนเองก่อนบันทึก
-- เพิ่มโรคประจำตัว/ภาวะสุขภาพในโปรไฟล์ผู้ใช้
-- เพิ่ม nutrition targets ที่คำนวณแบบตรวจสอบได้จากโรคประจำตัวและผลเลือด โดยโรคไต/ค่า potassium/phosphorus ผิดปกติจะอยู่โหมดติดตามและไม่ตั้งข้อจำกัดอัตโนมัติแทนแพทย์
-- ปรับ Dashboard ให้โหมด potassium/phosphorus ที่ต้องรอเป้าจากแพทย์ไม่แสดงคำเตือนเกินโควตาอัตโนมัติ
-- ส่งข้อมูลผลเลือด โรคประจำตัว และ nutrition limits ให้ AI ใช้ประกอบคำอธิบายอาหารและสุขภาพ
-- เพิ่ม migration schema สำหรับ Users และ BloodTests เพื่อรองรับ spreadsheet เดิม
-- แก้โหมดคำนวณ calorie target ให้แยก auto/manual และคำนวณใหม่ตามน้ำหนักเมื่ออยู่โหมด auto
-- ตรวจสอบ syntax, Dashboard scripts และ smoke tests ผ่าน 5/5 ก่อน deploy
-- แก้ Dashboard ไม่ให้เรียก server ด้วย LINE user ID ว่าง และเพิ่ม backend validation ป้องกัน null user crash
-- เพิ่มปุ่ม CTA “เพิ่มเมนูทำเอง” ไว้ด้านบนแท็บอาหาร เพื่อให้ค้นหาเมนูสร้างเองได้ง่ายขึ้น
+- **Phase 1 (IF + Water Tracker):** เพิ่มระบบ Intermittent Fasting (จับเวลาสด, สูตร 14:10 / 16:8 / 18:6 / 20:4 / Custom, แก้เวลาเริ่มย้อนหลัง, Metabolic Stage, แจ้งเตือนเมื่อบันทึกอาหารระหว่างฟาสต์พร้อมปุ่ม Postback จบฟาสต์) และระบบติดตามการดื่มน้ำพร้อมโหมดความปลอดภัยสำหรับผู้มีโรคไต/`eGFR < 60`
+- **Phase 2 (Sleep + Medication Checklist):** เพิ่มระบบติดตามการนอน (คำนวณข้ามเที่ยงคืน, คุณภาพ 1–5 ดาว, กราฟ 7 วัน) และเช็กลิสต์ยา/วิตามินรายวัน (UUID `med_id`, soft-delete, ติ๊กกินแล้วได้ทั้ง Dashboard และ LINE)
+- **Phase 3 (AI Meal Planner):** เพิ่มระบบให้ AI จัดเมนูอาหารตามแคลอรีที่เหลือ โรคประจำตัว ผลเลือด และช่วง Eating Window ของ IF พร้อมปุ่มบันทึกมื้อในคลิกเดียวและโหมดสำรองที่ปลอดภัยต่อโรคไต
+- **Phase 4 (Streaks, Weekly Report & AI Coach):** เพิ่มแถบ Streak 4 หมวด (คุมแคล, IF, น้ำ, ออกกำลังกาย), รายงานสรุปรายสัปดาห์ 7 วันทั้งบน Dashboard และคำสั่ง LINE `"สรุปรายสัปดาห์"`, อัปเดตบริบท AI Coach, และเตรียม `sendScheduledReminders()` (ปิดเป็นค่าเริ่มต้นเพื่อประหยัดโควตา Push)
+- **Phase 5 (Snapshot AR Food Scanner):** เพิ่ม [ArFoodScanner.html](ArFoodScanner.html) สแกนภาพอาหารหลายจานพร้อมพิกัด `box_2d` แสดงป้ายแคลอรี AR ลอยบนภาพ เลือกจาน/ปรับสัดส่วน (`0.5x–2x`) และบันทึกแบบ Batch (`logFoodBatch`)
+- ตรวจสอบ syntax, GAS global namespace, RPC bindings (62 จุด), HTML scripts และรัน smoke tests ผ่านครบ **21/21** ก่อน push และ deploy
