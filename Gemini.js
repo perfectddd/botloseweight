@@ -66,7 +66,14 @@ function callGeminiAPI(payload, preferredModels) {
         lastError = new Error("Gemini returned no usable content (" + finishReason + ")");
       } else {
         Logger.log("Gemini API Error with " + modelName + " (Status " + responseCode + "): " + responseText);
-        lastError = new Error("Gemini API (" + modelName + ") failed with code " + responseCode);
+        var apiErrDetail = "";
+        try {
+          var errObj = JSON.parse(responseText);
+          if (errObj && errObj.error && errObj.error.message) {
+            apiErrDetail = ": " + errObj.error.message;
+          }
+        } catch (parseErr) {}
+        lastError = new Error("Gemini API (" + modelName + ") failed with code " + responseCode + apiErrDetail);
       }
     } catch (fetchErr) {
       Logger.log("Fetch error for " + modelName + ": " + fetchErr.message);
@@ -835,8 +842,7 @@ function analyzeFoodImageAR(base64Image, mimeType) {
     }],
     systemInstruction: { parts: [{ text: systemInstruction }] },
     generationConfig: {
-      responseMimeType: "application/json",
-      maxOutputTokens: 2048
+      responseMimeType: "application/json"
     }
   };
 

@@ -961,7 +961,7 @@
         <button type="button" class="submit-btn" style="width: auto; margin-top: 0; padding: 6px 10px; font-size: 11px; background: #F59E0B; box-shadow: none;" onclick="endIfSession(false)">⏹️ จบฟาสต์</button>
       </div>
       <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin: 0 0 10px;">
-        <button type="button" class="submit-btn" style="width: auto; padding: 9px 12px; font-size: 12px; margin: 0; background: #0EA5E9;" onclick="openLiveArCamera()">🎥 กล้อง AR สด</button>
+        <a id="live-ar-link" href="https://perfectddd.github.io/botloseweight/ar-live.html?openExternalBrowser=1" target="_blank" rel="noopener noreferrer" class="submit-btn" style="width: auto; padding: 9px 12px; font-size: 12px; margin: 0; background: #0EA5E9; text-decoration: none; display: inline-flex; align-items: center;" onclick="return prepareLiveArLink(this)">🎥 กล้อง AR สด</a>
         <button type="button" class="submit-btn" style="width: auto; padding: 9px 12px; font-size: 12px; margin: 0; background: #0284C7;" onclick="toggleArScannerModal(true)">📷 สแกนอาหาร AR</button>
         <button type="button" class="submit-btn" style="width: auto; padding: 9px 14px; font-size: 12px; margin: 0; background: #6366F1;" onclick="toggleMealPlannerModal(true)">🍱 AI จัดเมนูอาหาร</button>
         <button type="button" class="submit-btn" style="width: auto; padding: 9px 14px; font-size: 12px; margin: 0; background: var(--color-teal);" onclick="toggleCustomMealModal(true)">🍲 เพิ่มเมนูทำเอง</button>
@@ -1690,15 +1690,20 @@
     var initTimeout = null;
     var gasWebAppUrl = <?= JSON.stringify(webAppUrl || "") ?>;
 
-    function openLiveArCamera() {
+    function getLiveArUrl() {
       var fallbackGasUrl = "https://script.google.com/macros/s/AKfycbyzGCyc6GxgbSWiz1UBNurnaJlKZXZOKfIACuqDW1bpyEzbI229hT7B9MXPtZTPS14Q/exec";
       var apiUrl = (gasWebAppUrl && gasWebAppUrl.indexOf("http") === 0) ? gasWebAppUrl : fallbackGasUrl;
-      var targetUrl = "https://perfectddd.github.io/botloseweight/ar-live.html?userId=" + encodeURIComponent(currentUserId || "") + "&apiUrl=" + encodeURIComponent(apiUrl);
-      if (typeof liff !== "undefined" && liff.isInClient && liff.isInClient() && liff.openWindow) {
-        liff.openWindow({ url: targetUrl, external: true });
-      } else {
-        window.open(targetUrl, "_blank");
-      }
+      return "https://perfectddd.github.io/botloseweight/ar-live.html?openExternalBrowser=1&userId=" + encodeURIComponent(currentUserId || "") + "&apiUrl=" + encodeURIComponent(apiUrl);
+    }
+
+    function updateLiveArLink() {
+      var link = document.getElementById("live-ar-link");
+      if (link) link.href = getLiveArUrl();
+    }
+
+    function prepareLiveArLink(el) {
+      if (el) el.href = getLiveArUrl();
+      return true;
     }
 
     function escapeHtml(value) {
@@ -2175,6 +2180,7 @@
           renderHealthIfPanel(data);
         }
         renderStreaksBar(data.streaks);
+        updateLiveArLink();
 
         // Render Blood Summary
         renderBloodSummary(data.bloodTest);
