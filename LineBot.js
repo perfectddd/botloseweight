@@ -1449,7 +1449,7 @@ function sendFlexWeeklyReport(lineUserId, report, replyToken) {
           { type: "separator", color: "#F1F5F9" },
           {
             type: "text",
-            text: "🔥 Streak ปัจจุบัน: แคล " + streaks.calories.current + "ว • IF " + streaks.fasting.current + "ว • น้ำ " + streaks.water.current + "ว • ออกกำลัง " + streaks.exercise.current + "ว",
+            text: "🔥 Streak ปัจจุบัน: แคล " + streaks.calories.current + " วัน • IF " + streaks.fasting.current + " วัน • น้ำ " + streaks.water.current + " วัน • ออกกำลัง " + streaks.exercise.current + " วัน",
             size: "xxs",
             weight: "bold",
             color: "#D97706",

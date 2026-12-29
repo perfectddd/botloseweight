@@ -903,10 +903,10 @@
     <!-- STREAKS & WEEKLY REPORT BAR -->
     <div id="streaks-bar" style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 12px; flex-wrap: wrap;">
       <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: 1;">
-        <span id="streak-cal-badge" style="font-size: 11px; font-weight: 700; background: #FFF7ED; color: #C2410C; border: 1px solid #FED7AA; padding: 4px 8px; border-radius: 999px;">🔥 แคล 0ว</span>
-        <span id="streak-if-badge" style="font-size: 11px; font-weight: 700; background: #F0FDFA; color: #0F766E; border: 1px solid #99F6E4; padding: 4px 8px; border-radius: 999px;">⏱️ IF 0ว</span>
-        <span id="streak-water-badge" style="font-size: 11px; font-weight: 700; background: #F0F9FF; color: #0369A1; border: 1px solid #BAE6FD; padding: 4px 8px; border-radius: 999px;">💧 น้ำ 0ว</span>
-        <span id="streak-ex-badge" style="font-size: 11px; font-weight: 700; background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; padding: 4px 8px; border-radius: 999px;">🏃 ออก 0ว</span>
+        <span id="streak-cal-badge" style="font-size: 11px; font-weight: 700; background: #FFF7ED; color: #C2410C; border: 1px solid #FED7AA; padding: 4px 8px; border-radius: 999px;">🔥 แคล 0 วัน</span>
+        <span id="streak-if-badge" style="font-size: 11px; font-weight: 700; background: #F0FDFA; color: #0F766E; border: 1px solid #99F6E4; padding: 4px 8px; border-radius: 999px;">⏱️ IF 0 วัน</span>
+        <span id="streak-water-badge" style="font-size: 11px; font-weight: 700; background: #F0F9FF; color: #0369A1; border: 1px solid #BAE6FD; padding: 4px 8px; border-radius: 999px;">💧 น้ำ 0 วัน</span>
+        <span id="streak-ex-badge" style="font-size: 11px; font-weight: 700; background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; padding: 4px 8px; border-radius: 999px;">🏃 ออก 0 วัน</span>
       </div>
       <button type="button" onclick="openWeeklyReportModal()" style="border: 1px solid #CBD5E1; background: #FFFFFF; color: var(--text-primary); font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;">📊 สรุปสัปดาห์</button>
     </div>
@@ -2543,10 +2543,10 @@
         var el = document.getElementById(id);
         if (el) el.innerText = text;
       };
-      setTxt("streak-cal-badge", "🔥 แคล " + ((s.calories && s.calories.current) || 0) + "ว");
-      setTxt("streak-if-badge", "⏱️ IF " + ((s.fasting && s.fasting.current) || 0) + "ว");
-      setTxt("streak-water-badge", "💧 น้ำ " + ((s.water && s.water.current) || 0) + "ว");
-      setTxt("streak-ex-badge", "🏃 ออก " + ((s.exercise && s.exercise.current) || 0) + "ว");
+      setTxt("streak-cal-badge", "🔥 แคล " + ((s.calories && s.calories.current) || 0) + " วัน");
+      setTxt("streak-if-badge", "⏱️ IF " + ((s.fasting && s.fasting.current) || 0) + " วัน");
+      setTxt("streak-water-badge", "💧 น้ำ " + ((s.water && s.water.current) || 0) + " วัน");
+      setTxt("streak-ex-badge", "🏃 ออก " + ((s.exercise && s.exercise.current) || 0) + " วัน");
     }
 
     function toggleWeeklyReportModal(show) {
