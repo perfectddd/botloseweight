@@ -184,8 +184,8 @@ function testGeminiModelFallbackAndImageErrors() {
 
   const result = context.parseFoodImage("abc", "image/jpeg");
   assert.equal(result.image_type, "blood_test");
-  assert.match(requestedUrls[0], /gemini-3\.6-flash/);
-  assert.match(requestedUrls[1], /gemini-2\.5-flash/);
+  assert.match(requestedUrls[0], /gemini-3\.5-flash-lite/);
+  assert.match(requestedUrls[1], /gemini-2\.5-flash-lite/);
 
   context.callGeminiAPI = () => { throw new Error("quota exceeded"); };
   const failure = context.parseFoodImage("abc", "image/jpeg");
@@ -218,8 +218,8 @@ function testUnsupportedImageGetsFocusedSecondPass() {
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /Re-examine/);
   assert.equal(modelSelections[0], null);
-  assert.equal(modelSelections[1].length, 1);
-  assert.equal(modelSelections[1][0], "gemini-2.5-flash");
+  assert.equal(modelSelections[1].length, 2);
+  assert.equal(modelSelections[1][0], "gemini-2.5-flash-lite");
 }
 
 function testCustomMealLogging() {

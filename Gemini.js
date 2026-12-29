@@ -34,7 +34,7 @@ function callGeminiAPI(payload, preferredModels) {
   
   // Use currently supported multimodal models. Keep a stable fallback so a
   // single model retirement does not disable every image-analysis flow.
-  var models = preferredModels && preferredModels.length ? preferredModels : ["gemini-3.6-flash", "gemini-2.5-flash"];
+  var models = preferredModels && preferredModels.length ? preferredModels : ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"];
   var lastError = null;
   
   for (var i = 0; i < models.length; i++) {
@@ -270,7 +270,7 @@ function parseFoodImage(base64Image, mimeType) {
     var rawResponse = callGeminiAPI(payload);
     var parsed = parseAndNormalizeImageResponse(rawResponse);
     parsed._analysis_pass = 1;
-    parsed._analysis_model = "gemini-3.6-flash";
+    parsed._analysis_model = "gemini-3.5-flash-lite";
     Logger.log("Image classification pass 1: " + parsed.image_type + "; reason: " + String(parsed.reason || "").substring(0, 200));
     if (parsed.image_type === "unsupported") {
       payload.systemInstruction.parts[0].text =
@@ -288,9 +288,9 @@ function parseFoodImage(base64Image, mimeType) {
         "Use unsupported only when the image is clearly unrelated to all of these. Return raw JSON using the original schema.";
       // Cross-check with a different multimodal model. Retrying the same model
       // would usually repeat the same false-negative classification.
-      var retryParsed = parseAndNormalizeImageResponse(callGeminiAPI(payload, ["gemini-2.5-flash"]));
+      var retryParsed = parseAndNormalizeImageResponse(callGeminiAPI(payload, ["gemini-2.5-flash-lite", "gemini-2.5-flash"]));
       retryParsed._analysis_pass = 2;
-      retryParsed._analysis_model = "gemini-2.5-flash";
+      retryParsed._analysis_model = "gemini-2.5-flash-lite";
       Logger.log("Image classification pass 2: " + retryParsed.image_type + "; reason: " + String(retryParsed.reason || "").substring(0, 200));
       return retryParsed;
     }
