@@ -836,15 +836,25 @@ function analyzeFoodImageAR(base64Image, mimeType) {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     generationConfig: {
       responseMimeType: "application/json",
-      thinkingConfig: { thinkingBudget: 0 }
+      maxOutputTokens: 2048
     }
   };
 
   try {
     var raw = callGeminiAPI(payload);
-    var parsed = JSON.parse(cleanJsonResponse(raw));
+    var cleaned = cleanJsonResponse(raw);
+    var firstBrace = cleaned.indexOf("{");
+    var firstBracket = cleaned.indexOf("[");
+    if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
+      var lastBracket = cleaned.lastIndexOf("]");
+      if (lastBracket > firstBracket) cleaned = cleaned.substring(firstBracket, lastBracket + 1);
+    } else if (firstBrace !== -1) {
+      var lastBrace = cleaned.lastIndexOf("}");
+      if (lastBrace > firstBrace) cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+    }
+    var parsed = JSON.parse(cleaned);
     var allowedMeals = { breakfast: true, lunch: true, dinner: true, snack: true };
-    var rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    var rawItems = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : []);
     var items = rawItems.slice(0, 12).map(function(item) {
       return {
         food_name: String(item.food_name || "").trim().substring(0, 120),
@@ -866,6 +876,6 @@ function analyzeFoodImageAR(base64Image, mimeType) {
     return { ok: true, items: items };
   } catch (e) {
     Logger.log("Error in analyzeFoodImageAR: " + e.message);
-    return { ok: false, error: "ar_analysis_failed", items: [] };
+    return { ok: false, error: "ar_analysis_failed", detail: String(e.message || e).substring(0, 200), items: [] };
   }
 }

@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Live AR Food Calorie Scanner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: #020617;
+      color: #F8FAFC;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      background: rgba(15, 23, 42, 0.9);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+      z-index: 20;
+    }
+    .topbar h1 { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .pill-btn {
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(30, 41, 59, 0.9);
+      color: #F8FAFC;
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill-btn.active {
+      background: #0F766E;
+      border-color: #2DD4BF;
+      color: #FFFFFF;
+    }
+    .camera-stage {
+      position: relative;
+      flex: 1;
+      background: #000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    video#camera-video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    #ar-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .ar-box {
+      position: absolute;
+      border: 2px solid #2DD4BF;
+      border-radius: 12px;
+      box-shadow: 0 0 18px rgba(45, 212, 191, 0.45);
+      transition: all 0.25s ease;
+    }
+    .ar-box.inactive { opacity: 0.4; border-color: #94A3B8; box-shadow: none; }
+    .ar-pin {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(45, 212, 191, 0.8);
+      color: #FFFFFF;
+      border-radius: 10px;
+      padding: 5px 9px;
+      font-size: 12px;
+      white-space: nowrap;
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: auto;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    }
+    .ar-pin strong { color: #5EEAD4; font-family: 'Outfit', sans-serif; }
+    .ar-pin.inactive { opacity: 0.45; border-color: #64748B; }
+    .status-chip {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: #E2E8F0;
+      z-index: 15;
+      white-space: nowrap;
+    }
+    .bottom-panel {
+      background: rgba(15, 23, 42, 0.96);
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+      padding: 10px 14px 14px;
+      max-height: 40dvh;
+      overflow-y: auto;
+      z-index: 20;
+    }
+    .controls-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .btn-primary {
+      flex: 1;
+      border: none;
+      background: linear-gradient(135deg, #14B8A6, #0EA5E9);
+      color: #FFFFFF;
+      padding: 11px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-save {
+      flex: 1.3;
+      border: none;
+      background: #10B981;
+      color: #FFFFFF;
+      padding: 11px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: none;
+    }
+    .dish-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 12px;
+      padding: 8px 10px;
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+    .mult-chip {
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: transparent;
+      color: #CBD5E1;
+      border-radius: 6px;
+      padding: 3px 6px;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mult-chip.active {
+      background: #14B8A6;
+      border-color: #14B8A6;
+      color: #FFFFFF;
+    }
+    .error-banner {
+      padding: 16px;
+      text-align: center;
+      font-size: 13px;
+      color: #FCA5A5;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>🎥 กล้อง AR แคลอรีสด</h1>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button type="button" id="auto-scan-btn" class="pill-btn active" onclick="toggleAutoScan()">⚡ Auto: ON</button>
+      <button type="button" class="pill-btn" onclick="closeScanner()">✕ ปิด</button>
+    </div>
+  </div>
+
+  <div class="camera-stage">
+    <div class="status-chip" id="live-status">กำลังเปิดกล้อง...</div>
+    <video id="camera-video" autoplay playsinline muted></video>
+    <div id="ar-overlay"></div>
+    <div id="camera-error" class="error-banner"></div>
+  </div>
+
+  <div class="bottom-panel">
+    <div class="controls-row">
+      <button type="button" id="manual-scan-btn" class="btn-primary" onclick="scanCurrentFrame(true)">🔍 สแกนตอนนี้</button>
+      <button type="button" id="save-live-btn" class="btn-save" onclick="saveLiveSelected()">✅ บันทึก</button>
+    </div>
+    <div id="live-dishes-list"></div>
+  </div>
+
+  <script>
+    var DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyzGCyc6GxgbSWiz1UBNurnaJlKZXZOKfIACuqDW1bpyEzbI229hT7B9MXPtZTPS14Q/exec";
+    var params = new URLSearchParams(window.location.search);
+    var userId = (params.get("userId") || localStorage.getItem("ar_live_user_id") || "").trim();
+    var apiUrl = (params.get("apiUrl") || localStorage.getItem("ar_live_api_url") || DEFAULT_GAS_URL).trim();
+    if (userId) localStorage.setItem("ar_live_user_id", userId);
+    if (apiUrl) localStorage.setItem("ar_live_api_url", apiUrl);
+
+    var autoScanEnabled = true;
+    var isScanning = false;
+    var autoScanTimer = null;
+    var liveItems = [];
+
+    function escapeHtml(val) {
+      return String(val == null ? "" : val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function setStatus(msg) {
+      var el = document.getElementById("live-status");
+      if (el) el.innerText = msg;
+    }
+
+    function toggleAutoScan() {
+      autoScanEnabled = !autoScanEnabled;
+      var btn = document.getElementById("auto-scan-btn");
+      btn.classList.toggle("active", autoScanEnabled);
+      btn.innerText = autoScanEnabled ? "⚡ Auto: ON" : "⚡ Auto: OFF";
+      if (autoScanEnabled) scheduleNextAutoScan(1000);
+      else if (autoScanTimer) clearTimeout(autoScanTimer);
+    }
+
+    function scheduleNextAutoScan(delayMs) {
+      if (autoScanTimer) clearTimeout(autoScanTimer);
+      if (!autoScanEnabled) return;
+      autoScanTimer = setTimeout(function() {
+        if (autoScanEnabled && !isScanning) {
+          scanCurrentFrame(false);
+        }
+      }, delayMs || 3500);
+    }
+
+    async function initLiveCamera() {
+      var video = document.getElementById("camera-video");
+      var errBox = document.getElementById("camera-error");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        errBox.style.display = "block";
+        errBox.innerText = "เบราว์เซอร์นี้ไม่รองรับการเปิดกล้องสด กรุณาเปิดผ่าน Chrome / Safari (HTTPS)";
+        setStatus("ไม่สามารถเปิดกล้องได้");
+        return;
+      }
+      try {
+        var stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+        } catch (envErr) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+        video.srcObject = stream;
+        await video.play();
+        setStatus("📷 ส่องอาหารแล้วรอ 2–3 วิ หรือกดสแกน");
+        scheduleNextAutoScan(1500);
+      } catch (err) {
+        errBox.style.display = "block";
+        errBox.innerText = "❌ ไม่สามารถเข้าถึงกล้องได้: " + (err.message || err);
+        setStatus("สิทธิ์กล้องถูกปิด");
+      }
+    }
+
+    function captureFrameBase64() {
+      var video = document.getElementById("camera-video");
+      if (!video || !video.videoWidth || !video.videoHeight) return null;
+      var maxDim = 960;
+      var w = video.videoWidth;
+      var h = video.videoHeight;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+        else { w = Math.round((w * maxDim) / h); h = maxDim; }
+      }
+      var canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+      var dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      return dataUrl.split(",")[1] || null;
+    }
+
+    async function scanCurrentFrame(isManual) {
+      if (isScanning) return;
+      if (!userId) {
+        setStatus("⚠️ ไม่พบ userId กรุณาเปิดจาก Dashboard");
+        return;
+      }
+      var base64 = captureFrameBase64();
+      if (!base64) {
+        if (autoScanEnabled) scheduleNextAutoScan(1500);
+        return;
+      }
+
+      isScanning = true;
+      document.getElementById("manual-scan-btn").disabled = true;
+      setStatus("🔍 กำลังวิเคราะห์แคลอรี...");
+
+      try {
+        var resp = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            client_action: "scan_ar",
+            userId: userId,
+            base64Image: base64,
+            mimeType: "image/jpeg"
+          })
+        });
+        var res = await resp.json();
+        if (res && res.ok !== false && Array.isArray(res.items)) {
+          liveItems = res.items.map(function(it) {
+            return { raw: it, selected: true, multiplier: 1 };
+          });
+          renderLiveOverlays();
+          setStatus(liveItems.length > 0 ? ("✅ พบ " + liveItems.length + " เมนู") : "📷 ยังไม่พบอาหารในเฟรม");
+        } else {
+          setStatus("⚠️ วิเคราะห์ไม่สำเร็จ ลองส่องใหม่");
+        }
+      } catch (err) {
+        setStatus("⚠️ เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ");
+      } finally {
+        isScanning = false;
+        document.getElementById("manual-scan-btn").disabled = false;
+        if (autoScanEnabled && !isManual) {
+          scheduleNextAutoScan(3500);
+        } else if (autoScanEnabled) {
+          scheduleNextAutoScan(5000);
+        }
+      }
+    }
+
+    function renderLiveOverlays() {
+      var overlay = document.getElementById("ar-overlay");
+      var listEl = document.getElementById("live-dishes-list");
+      var saveBtn = document.getElementById("save-live-btn");
+
+      if (!liveItems.length) {
+        overlay.innerHTML = "";
+        listEl.innerHTML = "";
+        saveBtn.style.display = "none";
+        return;
+      }
+
+      var placed = [];
+      var ovHtml = "";
+      liveItems.forEach(function(entry, idx) {
+        var b = entry.raw.box_2d || [200, 200, 800, 800];
+        var topPct = b[0] / 10;
+        var leftPct = b[1] / 10;
+        var hPct = Math.max(8, (b[2] - b[0]) / 10);
+        var wPct = Math.max(8, (b[3] - b[1]) / 10);
+        var pinTop = Math.max(14, topPct);
+        var pinLeft = Math.min(82, Math.max(18, leftPct + wPct / 2));
+        for (var p = 0; p < placed.length; p++) {
+          if (Math.abs(placed[p].top - pinTop) < 9 && Math.abs(placed[p].left - pinLeft) < 28) {
+            pinTop = Math.min(92, pinTop + 11);
+          }
+        }
+        placed.push({ top: pinTop, left: pinLeft });
+        var cal = Math.round((entry.raw.calories || 0) * entry.multiplier);
+        var cls = entry.selected ? "" : " inactive";
+        ovHtml += '<div class="ar-box' + cls + '" style="top:' + topPct + '%;left:' + leftPct + '%;width:' + wPct + '%;height:' + hPct + '%;"></div>';
+        ovHtml += '<div class="ar-pin' + cls + '" style="top:' + pinTop + '%;left:' + pinLeft + '%;" onclick="toggleLiveItem(' + idx + ')">' +
+          escapeHtml(entry.raw.food_name) + ' <strong>' + cal + ' kcal</strong></div>';
+      });
+      overlay.innerHTML = ovHtml;
+
+      var totalCal = 0, selCount = 0;
+      listEl.innerHTML = liveItems.map(function(entry, idx) {
+        var m = entry.multiplier;
+        var cal = Math.round((entry.raw.calories || 0) * m);
+        if (entry.selected) { totalCal += cal; selCount++; }
+        var multHtml = [0.5, 1, 1.5, 2].map(function(opt) {
+          return '<button type="button" class="mult-chip' + (m === opt ? ' active' : '') + '" onclick="setLiveMult(' + idx + ',' + opt + ')">' + opt + 'x</button>';
+        }).join("");
+        return '<div class="dish-row">' +
+          '<label style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;">' +
+            '<input type="checkbox" ' + (entry.selected ? 'checked' : '') + ' onchange="toggleLiveItem(' + idx + ')">' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(entry.raw.food_name) + ' (' + cal + ' kcal)</span>' +
+          '</label>' +
+          '<div style="display:flex;gap:4px;">' + multHtml + '</div>' +
+        '</div>';
+      }).join("");
+
+      if (selCount > 0) {
+        saveBtn.style.display = "block";
+        saveBtn.innerText = "✅ บันทึก " + selCount + " จาน (+" + totalCal + " kcal)";
+      } else {
+        saveBtn.style.display = "none";
+      }
+    }
+
+    function toggleLiveItem(idx) {
+      if (!liveItems[idx]) return;
+      liveItems[idx].selected = !liveItems[idx].selected;
+      if (autoScanEnabled) toggleAutoScan();
+      renderLiveOverlays();
+    }
+
+    function setLiveMult(idx, m) {
+      if (!liveItems[idx]) return;
+      liveItems[idx].multiplier = m;
+      if (autoScanEnabled) toggleAutoScan();
+      renderLiveOverlays();
+    }
+
+    async function saveLiveSelected() {
+      var payloadItems = liveItems.filter(function(e) { return e.selected; }).map(function(e) {
+        var r = e.raw, m = e.multiplier || 1;
+        return {
+          food_name: m === 1 ? r.food_name : (r.food_name + " (" + m + "x)"),
+          meal_type: r.meal_type || "lunch",
+          calories: Math.round((r.calories || 0) * m),
+          protein: Math.round((r.protein || 0) * m),
+          carbs: Math.round((r.carbs || 0) * m),
+          fat: Math.round((r.fat || 0) * m),
+          sugar: Math.round((r.sugar || 0) * m),
+          sodium: Math.round((r.sodium || 0) * m),
+          cholesterol: Math.round((r.cholesterol || 0) * m),
+          phosphorus: Math.round((r.phosphorus || 0) * m),
+          potassium: Math.round((r.potassium || 0) * m),
+          ingredients: r.ingredients || "",
+          photo_url: "ar_live"
+        };
+      });
+      if (!payloadItems.length) return;
+      var btn = document.getElementById("save-live-btn");
+      btn.disabled = true;
+      btn.innerText = "⏳ กำลังบันทึก...";
+      try {
+        var resp = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ client_action: "log_food_batch", userId: userId, items: payloadItems })
+        });
+        var res = await resp.json();
+        if (res && res.ok) {
+          alert("✅ บันทึกอาหารเรียบร้อยแล้ว! กลับไปดูที่ Dashboard ได้เลยครับ");
+          liveItems = [];
+          renderLiveOverlays();
+        } else {
+          alert("❌ บันทึกไม่สำเร็จ: " + ((res && res.error) || "unknown"));
+        }
+      } catch (err) {
+        alert("❌ เชื่อมต่อไม่สำเร็จ: " + (err.message || err));
+      } finally {
+        btn.disabled = false;
+        renderLiveOverlays();
+      }
+    }
+
+    function closeScanner() {
+      var video = document.getElementById("camera-video");
+      if (video && video.srcObject) {
+        video.srcObject.getTracks().forEach(function(t) { t.stop(); });
+      }
+      window.close();
+      history.back();
+    }
+
+    initLiveCamera();
+  </script>
+</body>
+</html>

@@ -223,7 +223,9 @@
           .withSuccessHandler(function(res) {
             enablePickBtn();
             if (!res || res.ok === false) {
-              statusEl.innerText = "⚠️ ระบบวิเคราะห์ภาพขัดข้องชั่วคราว กรุณาลองใหม่";
+              console.error("[AR] scanFoodAR failed:", res);
+              var detailMsg = (res && res.detail) ? (" (" + res.detail + ")") : "";
+              statusEl.innerText = "⚠️ ระบบวิเคราะห์ภาพขัดข้องชั่วคราว กรุณาลองใหม่" + detailMsg;
               return;
             }
             initArItemsFromResponse(res.items || []);

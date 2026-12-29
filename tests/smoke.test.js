@@ -854,4 +854,40 @@ function testSnapshotARAndBatchLogging() {
 }
 
 testSnapshotARAndBatchLogging();
-console.log("Smoke tests passed (21/21)");
+function testDoPostLiveArRoutes() {
+  const outputs = [];
+  const { context } = createControllerContext({ image_type: "unsupported" });
+  context.sanitizeUserId = s => String(s || "").trim();
+  context.ContentService = {
+    MimeType: { JSON: "json", TEXT: "text" },
+    createTextOutput: body => {
+      const obj = { body, setMimeType() { return obj; } };
+      outputs.push(obj);
+      return obj;
+    }
+  };
+  context.analyzeFoodImageAR = () => ({ ok: true, items: [{ food_name: "ส้มตำ", calories: 120, box_2d: [100, 100, 500, 500] }] });
+  context.logFoodBatch = () => ({ loggedCount: 1, totalCalories: 120 });
+  context.getDailySummary = () => ({ ok: true });
+
+  context.doPost({
+    postData: {
+      contents: JSON.stringify({ client_action: "scan_ar", userId: "U1", base64Image: "abc", mimeType: "image/jpeg" })
+    }
+  });
+  const scanResp = JSON.parse(outputs[0].body);
+  assert.equal(scanResp.ok, true);
+  assert.equal(scanResp.items[0].food_name, "ส้มตำ");
+
+  context.doPost({
+    postData: {
+      contents: JSON.stringify({ client_action: "log_food_batch", userId: "U1", items: [{ food_name: "ส้มตำ", calories: 120 }] })
+    }
+  });
+  const batchResp = JSON.parse(outputs[1].body);
+  assert.equal(batchResp.ok, true);
+  assert.equal(batchResp.summary.ok, true);
+}
+
+testDoPostLiveArRoutes();
+console.log("Smoke tests passed (22/22)");

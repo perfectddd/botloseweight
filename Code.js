@@ -83,6 +83,11 @@ function doGet(e) {
   // Pass query parameters to the HTML template (avoids LIFF init hanging inside sandboxed iframe on mobile)
   template.urlUserId = userId;
   template.urlDisplayName = displayName;
+  var gasUrl = "";
+  try {
+    gasUrl = ScriptApp.getService().getUrl() || "";
+  } catch (urlErr) {}
+  template.webAppUrl = gasUrl;
   
   return template.evaluate()
     .setTitle("LINE Food Tracker Dashboard")
@@ -99,6 +104,28 @@ function doPost(e) {
   try {
     postDataString = e.postData.contents;
     var postData = JSON.parse(postDataString);
+    // Live AR Camera API routes (used by external HTTPS page ar-live.html)
+    if (postData && (postData.client_action === "scan_ar" || postData.client_action === "log_food_batch")) {
+      var arUserId = sanitizeUserId(postData.userId || postData.lineUserId || "");
+      if (!arUserId) {
+        return ContentService.createTextOutput(JSON.stringify({ ok: false, error: "missing_user_id" }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      try {
+        if (postData.client_action === "scan_ar") {
+          var arResult = scanFoodAR(arUserId, postData.base64Image, postData.mimeType);
+          return ContentService.createTextOutput(JSON.stringify(arResult))
+            .setMimeType(ContentService.MimeType.JSON);
+        }
+        var batchSummary = logFoodBatchEntry(arUserId, postData.items || []);
+        return ContentService.createTextOutput(JSON.stringify({ ok: true, summary: batchSummary }))
+          .setMimeType(ContentService.MimeType.JSON);
+      } catch (arErr) {
+        return ContentService.createTextOutput(JSON.stringify({ ok: false, error: arErr.message || "ar_request_failed" }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
     var events = postData.events;
     
     if (!events || events.length === 0) {
@@ -1333,7 +1360,13 @@ function scanFoodAR(lineUserId, base64Image, mimeType) {
   if (!b64 || b64.length > 3000000) {
     throw new Error("รูปภาพไม่ถูกต้องหรือมีขนาดใหญ่เกินไป");
   }
-  return analyzeFoodImageAR(b64, mimeType || "image/jpeg");
+  var res = analyzeFoodImageAR(b64, mimeType || "image/jpeg");
+  if (!res || res.ok === false) {
+    try {
+      logErrorToSheet("scanFoodAR", lineUserId, new Error((res && res.detail) || "ar_analysis_failed"), "b64Len=" + b64.length);
+    } catch (logErr) {}
+  }
+  return res;
 }
 
 function logFoodBatchEntry(lineUserId, items) {
